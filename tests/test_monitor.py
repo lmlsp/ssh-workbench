@@ -207,3 +207,91 @@ class MonitorFailureTests(unittest.TestCase):
         self.assertEqual(metrics['status'], 'online')
         self.assertGreaterEqual(metrics['cpuCores'], 1)
         self.assertGreater(metrics['memoryTotal'], 0)
+
+
+class ProgressiveMonitorTests(unittest.TestCase):
+    def test_fast_server_is_returned_while_slow_server_is_pending(self):
+        import threading
+        import time
+        from unittest.mock import Mock
+        store=Mock()
+        store.current.return_value={
+            'servers':[{'id':name,'name':name,'host':name+'.example','port':22,'connections':[name]} for name in ('slow','fast')],
+            'connections':[{'id':name,'user':'deploy'} for name in ('slow','fast')],
+        }
+        release=threading.Event()
+        started=threading.Event()
+        calls=[]
+
+        def collect(_store, base, connection):
+            calls.append(base['id'])
+            if base['id']=='slow':
+                started.set()
+                release.wait(3)
+            return {**base,'connection':connection['id'],'status':'online','sampledAt':'2026-12-01T12:00:00+08:00'}
+
+        monitor.invalidate()
+        with patch.object(monitor,'_collect_server',side_effect=collect), patch.object(monitor,'CACHE_TTL',0):
+            try:
+                start=time.monotonic()
+                initial=monitor.snapshot(store,wait=False)
+                self.assertLess(time.monotonic()-start,0.5)
+                self.assertTrue(started.wait(1))
+                self.assertEqual([row['id'] for row in initial['servers']],['slow','fast'])
+                self.assertEqual(initial['servers'][0]['status'],'loading')
+                self.assertTrue(initial['refreshing'])
+                with monitor._CACHE_LOCK:
+                    fast=monitor._INFLIGHT.get('fast')
+                if fast:
+                    fast[1].result(timeout=1)
+                progress=monitor.snapshot(store,wait=False,refresh=False)
+                self.assertEqual(progress['servers'][1]['status'],'online')
+                self.assertTrue(progress['servers'][0]['refreshing'])
+                self.assertFalse(release.is_set())
+                self.assertEqual(calls.count('fast'),1)
+                self.assertEqual(calls.count('slow'),1)
+                with monitor._CACHE_LOCK:
+                    slow=monitor._INFLIGHT['slow'][1]
+                release.set()
+                slow.result(timeout=1)
+                complete=monitor.snapshot(store,wait=False,refresh=False)
+                self.assertFalse(complete['refreshing'])
+                self.assertEqual([row['status'] for row in complete['servers']],['online','online'])
+                self.assertEqual(len(calls),2)
+            finally:
+                release.set()
+                with monitor._CACHE_LOCK:
+                    pending=[item[1] for item in monitor._INFLIGHT.values()]
+                for future in pending:
+                    future.result(timeout=4)
+                monitor.invalidate()
+
+    def test_refresh_keeps_previous_metrics_without_marking_cache_pending(self):
+        import threading
+        from unittest.mock import Mock
+        store=Mock()
+        store.current.return_value={
+            'servers':[{'id':'srv','name':'App','host':'app.example','port':22,'connections':['login']}],
+            'connections':[{'id':'login','user':'deploy'}],
+        }
+        old={'id':'srv','connection':'login','status':'online','cpuPercent':12,'sampledAt':'2026-12-01T10:00:00+08:00'}
+        release=threading.Event()
+
+        def collect(*_):
+            release.wait(3)
+            return {**old,'cpuPercent':30}
+
+        monitor.invalidate()
+        with patch.dict(monitor._CACHE,{'srv':(0,old)},clear=True), patch.object(monitor,'_collect_server',side_effect=collect):
+            try:
+                result=monitor.snapshot(store,wait=False)
+                self.assertEqual(result['servers'][0]['cpuPercent'],12)
+                self.assertTrue(result['servers'][0]['refreshing'])
+                self.assertNotIn('refreshing',old)
+            finally:
+                with monitor._CACHE_LOCK:
+                    pending=[item[1] for item in monitor._INFLIGHT.values()]
+                release.set()
+                for future in pending:
+                    future.result(timeout=4)
+                monitor.invalidate()

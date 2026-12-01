@@ -399,7 +399,10 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path == '/api/state':
                 self.respond(200, STORE.current())
             elif not post and not head and path == '/api/monitor':
-                self.respond(200, monitor_snapshot(STORE))
+                query = parse_qs(parsed.query)
+                progressive = query.get('progressive') == ['1']
+                self.respond(200, monitor_snapshot(STORE, wait=not progressive,
+                                                   refresh=not progressive or query.get('poll') != ['1']))
             elif not post and path == '/api/run-log':
                 query = parse_qs(parsed.query)
                 before = int(query['before'][0]) if 'before' in query else None

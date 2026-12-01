@@ -228,21 +228,31 @@ function renderLists() {
   $('#server-list').replaceChildren(...servers.map(server=>{
     const section=document.createElement('section'); section.className='server-group'; section.dataset.server=server.id;
     const header=document.createElement('header'), title=document.createElement('div'), heading=document.createElement('h2'), address=document.createElement('p');
-    heading.textContent=server.name; address.textContent=endpoint(server); title.append(heading,address);
-    const tools=document.createElement('div'); tools.className='actions'; tools.append(pinButton('servers',server));
-    if(server.kind==='local') {
-      tools.append(button('打开本机终端',()=>connect(server.connections[0])));
-      header.append(title,tools);section.append(header);return section;
-    }
-    if(server.kind!=='nested')tools.append(button('添加登录账号',()=>openEditor('connections',{host:server.host,port:server.port})));
-    tools.append(deleteButton('删除服务器','servers',server.id));
-    header.append(title,tools);
+    title.className='server-card-title';
+    heading.textContent=server.name; heading.title=server.name;
+    address.textContent=endpoint(server); title.append(heading,address);
+    header.append(title,pinButton('servers',server));
     const list=document.createElement('ul'); list.className='items';
-    list.append(...server.connections.map(id=>{const item=byId('connections',id); return row(item.name,item.passwordSet?`${item.user} · 已保存密码`:item.user,[
-      ...(server.kind==='nested'?[]:[button('连接',()=>connect(item.id))]),
-      button('编辑',()=>openEditor('connections',item)),deleteButton('删除连接','connections',item.id),
-    ]);}));
-    section.append(header,list); return section;
+    for(const id of server.connections){
+      const item=byId('connections',id);
+      const detail=[item.name!==server.name?item.name:'',item.passwordSet?'已保存密码':''].filter(Boolean).join(' · ');
+      const actions=[];
+      if(server.kind!=='nested'){
+        const connectButton=button(server.kind==='local'?'打开终端':'连接',()=>connect(item.id));
+        connectButton.className='primary';
+        actions.push(connectButton);
+      }
+      if(server.kind!=='local')actions.push(button('编辑',()=>openEditor('connections',item)),deleteButton('删除','connections',item.id));
+      list.append(row(item.user,detail,actions));
+    }
+    section.append(header,list);
+    if(server.kind!=='local'){
+      const footer=document.createElement('footer');footer.className='server-card-footer';
+      if(server.kind!=='nested')footer.append(button('添加登录账号',()=>openEditor('connections',{host:server.host,port:server.port})));
+      footer.append(deleteButton('删除服务器','servers',server.id));
+      section.append(footer);
+    }
+    return section;
   }));
   renderLibrary(); renderSidebar();
 }

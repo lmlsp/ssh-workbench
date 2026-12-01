@@ -297,8 +297,8 @@ def _probe_and_cache(store, identifier, base, candidates, candidate_ids, generat
     return result
 
 
-def snapshot(store):
-    """Return cached metrics for each saved server, probing stale servers concurrently."""
+def snapshot(store, wait=True, refresh=True):
+    """Return completed probes and optionally wait for pending servers."""
     state = store.current()
     connections = {item['id']: item for item in state.get('connections', [])}
     servers = state.get('servers', [])
@@ -325,19 +325,28 @@ def snapshot(store):
         candidate_ids = tuple(item['id'] for item in candidates)
         with _CACHE_LOCK:
             cached = _CACHE.get(server['id'])
-            if cached and cached[1].get('connection') in candidate_ids and now - cached[0] < CACHE_TTL:
-                results[server['id']] = cached[1]
-                continue
+            if cached and cached[1].get('connection') not in candidate_ids:
+                cached = None
             key = (_CONTROL_GEN, candidate_ids)
             running = _INFLIGHT.get(server['id'])
-            if running and running[0] == key and not running[1].done():
+            collecting = running and running[0] == key and not running[1].done()
+            if cached and not collecting and (not refresh or now - cached[0] < CACHE_TTL):
+                results[server['id']] = {**cached[1], **base}
+                continue
+            if collecting:
                 future = running[1]
             else:
                 future = POOL.submit(_probe_and_cache, store, server['id'], base, candidates, candidate_ids, _CONTROL_GEN)
                 _INFLIGHT[server['id']] = (key, future)
-        pending[server['id']] = (base, candidates[0], future)
+        pending[server['id']] = (base, candidates[0], future, cached)
 
-    for identifier, (base, connection, future) in pending.items():
+    for identifier, (base, connection, future, cached) in pending.items():
+        if not wait and not future.done():
+            previous = cached[1] if cached else {
+                'connection':connection['id'], 'user':connection.get('user', ''), 'status':'loading',
+            }
+            results[identifier] = {**previous, **base, 'refreshing':True}
+            continue
         try:
             results[identifier] = future.result()
         except Exception:
@@ -348,4 +357,5 @@ def snapshot(store):
         'servers': [results[server['id']] for server in servers],
         'generatedAt': datetime.now().astimezone().isoformat(timespec='seconds'),
         'refreshAfter': CACHE_TTL,
+        'refreshing': any(server.get('refreshing', False) for server in results.values()),
     }
