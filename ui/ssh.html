@@ -68,6 +68,7 @@
             <button type="button" data-side="history" aria-pressed="false">执行记录</button>
           </div>
           <div id="sidebar-content" role="tabpanel" aria-label="当前服务器操作">
+            <div id="sidebar-search-wrap" class="sidebar-search"><input id="sidebar-search" type="search" aria-label="搜索当前服务器的快捷指令或流程" placeholder="搜索流程"></div>
             <p id="sidebar-notice" class="error" role="alert" hidden></p>
             <p id="sidebar-empty" class="sidebar-empty" hidden></p><ul id="sidebar-items" class="sidebar-items"></ul>
           </div>
@@ -78,7 +79,7 @@
 
     <section id="view-library" class="view" hidden>
       <div class="page-heading"><h1>快捷指令与流程</h1><div class="actions"><button id="new-command">新建快捷指令</button><button class="primary" id="new-flow">新建自动化流程</button></div></div>
-      <div class="connect-line"><label for="library-server">服务器</label><select id="library-server"></select></div>
+      <div class="connect-line"><label for="library-server">服务器</label><select id="library-server"></select><input id="library-search" type="search" aria-label="搜索快捷指令与流程" placeholder="搜索快捷指令或流程"></div>
       <div class="library-lists"><section><h2>流程</h2><ul class="items" id="flow-list"></ul></section><section><h2>快捷指令</h2><ul class="items" id="command-list"></ul></section></div>
     </section>
 
@@ -110,6 +111,7 @@
         </label>
         <button id="reset-run-log" type="button" class="quiet">重置</button>
       </div>
+      <p class="run-log-scope">以下统计仅包含当前筛选下已加载的记录，加载更早记录后会继续累加。</p>
       <div id="run-log-summary" class="run-log-summary" aria-live="polite"></div>
       <div class="run-log-layout">
         <div class="run-log-main">
@@ -127,6 +129,8 @@
     <section id="view-servers" class="view" hidden>
       <div class="page-heading"><div><h1>服务器</h1><p>同一主机和 SSH 端口下，可以保存多个登录账号。</p></div><button class="primary" id="add-server">添加 SSH 连接</button></div>
       <p id="servers-empty" hidden>还没有连接。添加第一条 SSH 连接后就可以打开终端。</p>
+      <input id="servers-search" class="servers-search" type="search" aria-label="搜索服务器" placeholder="搜索服务器名称或地址">
+      <p id="server-search-empty" class="aura-empty" hidden></p>
       <div id="server-list" class="server-groups"></div>
     </section>
   </main>

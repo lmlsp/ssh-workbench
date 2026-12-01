@@ -18,9 +18,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from catalog import Store, match, server_id
 from file_transfer import FileConflict, TRANSFER_MODES, checked_request
-from auth import AUTH, set_password, verify
-from multi_logs import follow
-from monitor import snapshot as monitor_snapshot
+from auth import AUTH, LoginRateLimiter, LoginThrottled, set_password, verify
+from monitor import invalidate as monitor_invalidate, snapshot as monitor_snapshot
 from settings import DATA, PORT, ROOT, setup_data
 from run_log import RunLog
 from terminal import ACTIVE, Terminal
@@ -54,6 +53,7 @@ ALLOWED_ORIGINS = {origin for origin in (ORIGIN, PUBLIC_ORIGIN) if origin}
 ALLOWED_HOSTS = {urlsplit(origin).netloc for origin in ALLOWED_ORIGINS}
 STORE = Store()
 RUN_LOG = RunLog(DATA / 'run-log.sqlite3')
+LOGIN_LIMITER = LoginRateLimiter()
 SESSIONS = {}
 TERM_LOCK = threading.RLock()
 TERMS = {}
@@ -175,7 +175,10 @@ def execute_on_terminal(data):
 
 def save_operation(collection, data):
     if collection != 'commands' or 'terminal' not in data:
-        return STORE.save(collection, data)
+        saved = STORE.save(collection, data)
+        if collection == 'connections':
+            monitor_invalidate()
+        return saved
     with TERM_LOCK:
         term = TERMS.get(data['terminal'])
         if not term:
@@ -210,14 +213,19 @@ def terminal_events(data):
                     packets.append(term.events(after, False))
         return packets
 
-    # Snapshot the global revision first, then check the individual sessions without that lock.
-    with TERMINAL_EVENTS:
-        observed = TERMINAL_REVISION
-    packets = available()
-    if not packets and not missing:
+    # Wait until at least one watched terminal actually updates (avoid waking on unrelated terminals).
+    deadline = time.monotonic() + 18
+    while True:
         with TERMINAL_EVENTS:
-            TERMINAL_EVENTS.wait_for(lambda: TERMINAL_REVISION != observed, timeout=18)
+            observed = TERMINAL_REVISION
         packets = available()
+        if packets or missing:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        with TERMINAL_EVENTS:
+            TERMINAL_EVENTS.wait_for(lambda: TERMINAL_REVISION != observed, timeout=remaining)
     return {'packets': packets, 'missing': missing}
 
 
@@ -236,7 +244,10 @@ def delete_configuration(data, preview):
         fingerprint = None if preview else data.get('fingerprint')
         if not preview and (not isinstance(fingerprint, str) or not re.fullmatch(r'[a-f0-9]{64}', fingerprint)):
             raise ValueError('请先查看需要删除的内容')
-        return STORE.deletion(data.get('collection'), data.get('id'), fingerprint, active)
+        result = STORE.deletion(data.get('collection'), data.get('id'), fingerprint, active)
+        if not preview and data.get('collection') in ('servers', 'connections'):
+            monitor_invalidate()
+        return result
 
 
 def terminal_list():
@@ -255,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def respond(self, status, data, content_type='application/json', cookie=None, head=False):
+    def respond(self, status, data, content_type='application/json', cookie=None, head=False, headers=None):
         body = json.dumps(data, ensure_ascii=False).encode() if content_type == 'application/json' else data
         self.send_response(status)
         self.send_header('Content-Type', content_type)
@@ -263,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'")
+        if headers:
+            for name, value in headers.items():
+                self.send_header(name, value)
         if cookie:
             self.send_header('Set-Cookie', cookie)
         self.end_headers()
@@ -272,12 +286,19 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-    def authorized(self):
+    def session_token(self):
         try:
             jar = cookies.SimpleCookie(self.headers.get('Cookie', ''))
-            return SESSIONS.get(jar[COOKIE_NAME].value, 0) > time.monotonic()
+            return jar[COOKIE_NAME].value
         except (KeyError, cookies.CookieError):
+            return None
+
+    def authorized(self):
+        token = self.session_token()
+        if not token:
             return False
+        with TERM_LOCK:
+            return SESSIONS.get(token, 0) > time.monotonic()
 
     def transfer_stream(self, job, operation):
         self.connection.settimeout(55)
@@ -346,7 +367,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(data, dict):
                     raise ValueError('无效请求')
             if post and path == '/api/login':
-                if not verify(data.get('username'), data.get('password')):
+                client = self.client_address[0] if self.client_address else 'unknown'
+                try:
+                    ok = LOGIN_LIMITER.authenticate(client, data.get('username'), data.get('password'), checker=verify)
+                except LoginThrottled as exc:
+                    self.respond(429, {'error': str(exc)}, headers={'Retry-After': str(exc.retry_after)})
+                    return
+                if not ok:
                     self.respond(401, {'error': '账号或密码不正确'})
                     return
                 token = secrets.token_urlsafe(32)
@@ -357,6 +384,14 @@ class Handler(BaseHTTPRequestHandler):
                     SESSIONS[token] = now + 8 * 60 * 60
                 cookie = f'{COOKIE_NAME}={token}; Path=/; SameSite=Strict; HttpOnly'
                 self.respond(200, {'ok': True}, cookie=cookie + ('; Secure' if origin.startswith('https://') else ''))
+                return
+            if post and path == '/api/logout':
+                token = self.session_token()
+                if token:
+                    with TERM_LOCK:
+                        SESSIONS.pop(token, None)
+                expired = f'{COOKIE_NAME}=; Path=/; SameSite=Strict; HttpOnly; Max-Age=0'
+                self.respond(200, {'ok': True}, cookie=expired + ('; Secure' if origin.startswith('https://') else ''))
                 return
             if not self.authorized():
                 self.respond(401, {'error': '请先登录'}, head=head)
@@ -393,9 +428,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, execute_on_terminal(data))
             elif post and path == '/api/terminal-events':
                 self.respond(200, terminal_events(data))
-            elif post and path == '/api/logs':
-                self.respond(200, follow(STORE.current(), data.get('sources')))
-            elif post and path in ('/api/connections', '/api/apps', '/api/commands', '/api/flows'):
+            elif post and path in ('/api/connections', '/api/commands', '/api/flows'):
                 self.respond(200, save_operation(path.rsplit('/', 1)[1], data))
             elif post and path in ('/api/delete-preview', '/api/delete'):
                 self.respond(200, delete_configuration(data, preview=path.endswith('preview')))
@@ -479,6 +512,9 @@ def listener_options(address, certificate, key, allowed, allow_http=False):
 
 
 class WorkbenchServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
     def __init__(self, address, handler, tls, networks):
         self.tls = tls
         self.networks = networks
@@ -488,14 +524,14 @@ class WorkbenchServer(ThreadingHTTPServer):
         return not self.networks or any(IPv4Address(client_address[0]) in network for network in self.networks)
 
     def process_request_thread(self, request, client_address):
-        if self.tls:
-            try:
+        try:
+            if self.tls:
                 request.settimeout(10)
                 request = self.tls.wrap_socket(request, server_side=True)
-                request.settimeout(30)
-            except OSError:
-                self.shutdown_request(request)
-                return
+            request.settimeout(30)
+        except OSError:
+            self.shutdown_request(request)
+            return
         super().process_request_thread(request, client_address)
 
 

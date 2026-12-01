@@ -86,3 +86,124 @@ class MonitorSnapshotTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MonitorFailureTests(unittest.TestCase):
+    def test_failure_classification_uses_remote_start_marker(self):
+        ssh = {'host':'app.example','user':'deploy','port':22}
+        cases = [
+            ('', 'deploy@app.example: Permission denied (publickey,password).', False, 'authentication_error'),
+            ('', 'Host key verification failed.', False, 'host_key_error'),
+            ('', 'Connection refused', False, 'connection_error'),
+            ('', '', True, 'connection_error'),
+            (monitor.PROBE_STARTED, '/proc/stat: Permission denied', False, 'collection_error'),
+            (monitor.PROBE_STARTED, '', True, 'collection_error'),
+        ]
+        for stdout, stderr, timeout, expected in cases:
+            with self.subTest(expected=expected, stdout=stdout):
+                error = monitor.probe_failure(ssh, stdout, stderr, timeout)
+                self.assertEqual(error.status, expected)
+                self.assertNotIn('app.example', str(error))
+
+    def test_failure_preserves_last_success_without_publishing_new_sample(self):
+        from unittest.mock import Mock
+        store = Mock()
+        connection = {'id':'login','user':'deploy'}
+        store.current.return_value = {
+            'servers':[{'id':'test','name':'App','host':'app.example','port':22,'connections':['login']}],
+            'connections':[connection],
+        }
+        successful = {'id':'test','connection':'login','status':'online','sampledAt':'2026-12-01T12:00:00+08:00'}
+        failed = {'id':'test','connection':'login','status':'authentication_error','checkedAt':'2026-12-01T12:01:00+08:00','error':'认证失败'}
+        with patch.dict(monitor._CACHE, {}, clear=True), patch.object(monitor, 'CACHE_TTL', 0), patch.object(
+                monitor, '_collect_server', side_effect=[successful, dict(failed), dict(failed)]):
+            for _ in range(3):
+                result=monitor.snapshot(store)['servers'][0]
+            self.assertEqual(result['lastSampledAt'], successful['sampledAt'])
+            self.assertNotIn('sampledAt',result)
+            self.assertEqual(result['status'],'authentication_error')
+
+    def test_remote_stderr_does_not_escape_in_api_response(self):
+        from unittest.mock import Mock
+        import subprocess
+        connection={'id':'login','host':'app.example','port':22,'user':'deploy'}
+        store=Mock()
+        store.login_connection.return_value=(connection,None)
+        result=subprocess.CompletedProcess([],255,stdout='',stderr='Permission denied (publickey). PRIVATE_OUTPUT')
+        with patch.object(monitor.subprocess, 'run',return_value=result):
+            response=monitor._collect_server(store,{'id':'app'},connection)
+        self.assertEqual(response['status'],'authentication_error')
+        self.assertNotIn('PRIVATE_OUTPUT',str(response))
+        self.assertNotIn('sampledAt',response)
+        self.assertIn('checkedAt',response)
+
+    def test_prefers_ssh_key_connection_and_falls_back_on_auth_failure(self):
+        from unittest.mock import Mock
+        store = Mock()
+        store.current.return_value = {
+            'servers': [{'id': 'srv', 'name': 'App', 'host': 'app.example', 'port': 22, 'connections': ['pwd', 'key']}],
+            'connections': [
+                {'id': 'pwd', 'server': 'srv', 'user': 'root', 'passwordSet': True},
+                {'id': 'key', 'server': 'srv', 'user': 'deploy', 'passwordSet': False},
+            ],
+        }
+        seen = []
+
+        def fake_collect(_store, base, connection):
+            seen.append(connection['id'])
+            if connection['id'] == 'key':
+                return {**base, 'connection': 'key', 'user': 'deploy', 'status': 'authentication_error', 'error': 'auth'}
+            return {**base, 'connection': 'pwd', 'user': 'root', 'status': 'online', 'sampledAt': '2026-12-01T12:00:00+08:00'}
+
+        monitor.invalidate()
+        with patch.object(monitor, '_collect_server', side_effect=fake_collect):
+            result = monitor.snapshot(store)['servers'][0]
+        self.assertEqual(seen, ['key', 'pwd'])
+        self.assertEqual(result['status'], 'online')
+        self.assertEqual(result['connection'], 'pwd')
+
+    def test_inflight_deduplication_and_cache_invalidation(self):
+        import threading
+        from unittest.mock import Mock
+        store = Mock()
+        store.current.return_value = {
+            'servers': [{'id': 'srv', 'name': 'App', 'host': 'app.example', 'port': 22, 'connections': ['key']}],
+            'connections': [{'id': 'key', 'server': 'srv', 'user': 'deploy', 'passwordSet': False}],
+        }
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def slow_collect(_store, base, connection):
+            calls.append(connection['id'])
+            started.set()
+            release.wait(timeout=3)
+            return {**base, 'connection': 'key', 'user': 'deploy', 'status': 'online', 'sampledAt': '2026-12-01T12:00:00+08:00'}
+
+        monitor.invalidate()
+        results = []
+        with patch.object(monitor, '_collect_server', side_effect=slow_collect):
+            t1 = threading.Thread(target=lambda: results.append(monitor.snapshot(store)['servers'][0]))
+            t2 = threading.Thread(target=lambda: results.append(monitor.snapshot(store)['servers'][0]))
+            t1.start()
+            self.assertTrue(started.wait(timeout=3))
+            t2.start()
+            release.set()
+            t1.join(timeout=3)
+            t2.join(timeout=3)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(results), 2)
+            # Invalidation forces a fresh probe on the next snapshot.
+            monitor.invalidate('srv')
+            monitor.snapshot(store)
+            self.assertEqual(len(calls), 2)
+
+    def test_local_probe_executes_and_sanitizes_env(self):
+        with patch.dict(monitor.os.environ, {'WORKBENCH_SECRET_TEST': 'should-not-leak'}):
+            env = monitor._local_env()
+        self.assertNotIn('WORKBENCH_SECRET_TEST', env)
+        self.assertEqual(env['LC_ALL'], 'C')
+        metrics = monitor._run_probe({'id': 'builtin-local', 'kind': 'local', 'user': 'local'}, None)
+        self.assertEqual(metrics['status'], 'online')
+        self.assertGreaterEqual(metrics['cpuCores'], 1)
+        self.assertGreater(metrics['memoryTotal'], 0)

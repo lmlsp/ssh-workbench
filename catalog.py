@@ -1,6 +1,7 @@
 """Saved SSH connections, shortcut commands, flows, and application log sources."""
 
 import base64
+import copy
 from hashlib import sha256
 import ipaddress
 import json
@@ -15,10 +16,10 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from settings import DATA, LOCAL_TERMINAL_ENABLED
+from settings import DATA, KEY_FILE, LOCAL_TERMINAL_ENABLED
 
 STATE = DATA / 'workbench.json'
-KEY = DATA / 'workbench.key'
+KEY = KEY_FILE
 USER = re.compile(r'[a-zA-Z_][a-zA-Z0-9_.-]{0,63}\$?')
 HOST = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9.:-]{0,251}')
 PARAM = re.compile(r'\{\{([a-zA-Z][a-zA-Z0-9_]{0,31})\}\}')
@@ -249,9 +250,29 @@ def public_connection(item):
 class Store:
     def __init__(self):
         self.lock = threading.RLock()
+        self._cache_path = None
+        self._cache_stamp = None
+        self._cache_state = None
+
+    def _load_raw(self):
+        try:
+            info = STATE.stat()
+        except FileNotFoundError:
+            self._cache_path = None
+            self._cache_stamp = None
+            self._cache_state = None
+            return initial()
+        stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
+        if self._cache_path == STATE and self._cache_stamp == stamp and self._cache_state is not None:
+            return copy.deepcopy(self._cache_state)
+        loaded = json.loads(STATE.read_text())
+        self._cache_path = STATE
+        self._cache_stamp = stamp
+        self._cache_state = loaded
+        return copy.deepcopy(loaded)
 
     def read(self):
-        state = json.loads(STATE.read_text()) if STATE.exists() else initial()
+        state = self._load_raw()
         state['connections'] = [item for item in state['connections'] if item['id'] != LOCAL_CONNECTION_ID and item.get('kind') != 'local']
         if LOCAL_TERMINAL_ENABLED:
             state['connections'].append(local_connection())
@@ -441,6 +462,10 @@ class Store:
         draft.write_text(json.dumps(saved, ensure_ascii=False))
         draft.chmod(0o600)
         draft.replace(STATE)
+        info = STATE.stat()
+        self._cache_path = STATE
+        self._cache_stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
+        self._cache_state = copy.deepcopy(saved)
 
     @staticmethod
     def flow_steps(state, steps, connection):

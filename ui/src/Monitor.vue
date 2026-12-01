@@ -7,20 +7,19 @@ const props=defineProps({
   controls:{type:Object,required:true},
   visible:{type:Boolean,default:false},
 });
-const servers=ref([]), loading=ref(false), error=ref(''), generatedAt=ref('');
+const servers=ref([]), loading=ref(false), error=ref('');
 const onlineCount=computed(()=>servers.value.filter(server=>server.status==='online').length);
-const offlineCount=computed(()=>servers.value.filter(server=>server.status==='offline').length);
+const failedCount=computed(()=>servers.value.filter(server=>!['online','unsupported'].includes(server.status)).length);
 let timer=null, inFlight=false;
 
 async function refresh() {
   if(!props.visible||inFlight)return;
   inFlight=true;
-  if(!servers.value.length)loading.value=true;
+  loading.value=true;
   error.value='';
   try {
     const result=await props.controls.request('monitor');
     servers.value=result.servers||[];
-    generatedAt.value=result.generatedAt||'';
   } catch (cause) {
     error.value=cause.message||'读取服务器监控失败';
   } finally {
@@ -44,12 +43,15 @@ function duration(value) {
   return days?`${days} 天 ${hours} 小时`:hours?`${hours} 小时 ${minutes} 分钟`:`${minutes} 分钟`;
 }
 function percent(value) { return `${Math.max(0,Math.min(100,Number(value)||0)).toFixed(0)}%`; }
-function statusText(status) { return status==='online'?'在线':status==='offline'?'离线':'暂不支持'; }
-function severity(status) { return status==='online'?'success':status==='offline'?'danger':'secondary'; }
+function statusText(status) {
+  return {online:'采集正常',connection_error:'连接失败',authentication_error:'认证失败',
+    host_key_error:'指纹待确认',collection_error:'采集失败',unsupported:'暂不支持'}[status]||'采集失败';
+}
+function severity(status) { return status==='online'?'success':status==='unsupported'?'secondary':'danger'; }
 function timeText(value) {
   if(!value)return '—';
   const date=new Date(value);
-  return Number.isNaN(date.getTime())?value:date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  return Number.isNaN(date.getTime())?value:date.toLocaleString('zh-CN');
 }
 async function openTerminal(server) {
   if(!server.connection)return;
@@ -69,12 +71,11 @@ onBeforeUnmount(()=>{if(timer)clearInterval(timer);});
       <div><strong>服务器监控</strong><small>{{ servers.length }} 台服务器 · 自动刷新</small></div>
       <Button label="刷新" size="small" severity="secondary" text :loading="loading" @click="refresh" />
     </header>
-    <div class="aura-monitor-summary" aria-live="polite">
-      <span><i class="monitor-dot online"></i>在线 {{ onlineCount }}</span>
-      <span><i class="monitor-dot offline"></i>离线 {{ offlineCount }}</span>
-      <span class="monitor-updated">更新 {{ timeText(generatedAt) }}</span>
+    <div v-if="!error" class="aura-monitor-summary" aria-live="polite">
+      <span><i class="monitor-dot online"></i>正常 {{ onlineCount }}</span>
+      <span><i class="monitor-dot failed"></i>采集异常 {{ failedCount }}</span>
     </div>
-    <p v-if="error" class="aura-monitor-message error" role="alert">{{ error }}</p>
+    <p v-if="error" class="aura-monitor-message error" role="alert">{{ error }}<template v-if="servers.length">。以下为上次检查结果，状态待确认。</template></p>
     <p v-else-if="loading&&!servers.length" class="aura-monitor-message" role="status">正在采集服务器指标…</p>
     <p v-else-if="!servers.length" class="aura-monitor-message">暂无已保存的服务器连接。</p>
 
@@ -82,15 +83,18 @@ onBeforeUnmount(()=>{if(timer)clearInterval(timer);});
       <header class="aura-monitor-card-head">
         <div class="aura-monitor-server-title">
           <strong>{{ server.name }}</strong>
-          <Tag :value="statusText(server.status)" :severity="severity(server.status)" />
+          <Tag :value="error?'状态待确认':statusText(server.status)" :severity="error?'warn':severity(server.status)" />
         </div>
         <Button v-if="server.connection" label="终端" size="small" severity="secondary" text
                 :aria-label="'打开 '+server.name+' 终端'" @click="openTerminal(server)" />
       </header>
       <p class="aura-monitor-endpoint">{{ server.host }}<template v-if="server.port">:{{ server.port }}</template>
         <template v-if="server.user"> · {{ server.user }}</template></p>
-      <p v-if="server.error" class="aura-monitor-message">{{ server.error }}</p>
-      <template v-else-if="server.status==='online'">
+      <p v-if="server.error" class="aura-monitor-message error">{{ server.error }}</p>
+      <p v-if="server.status!=='online'&&server.status!=='unsupported'" class="aura-monitor-message">
+        {{ server.lastSampledAt?'上次成功采集 '+timeText(server.lastSampledAt):'尚无成功采集记录。' }}
+      </p>
+      <template v-if="server.status==='online'">
         <div class="aura-monitor-metrics">
           <div class="aura-monitor-metric">
             <div><span>CPU</span><b>{{ percent(server.cpuPercent) }}</b></div>
@@ -146,6 +150,7 @@ onBeforeUnmount(()=>{if(timer)clearInterval(timer);});
           <footer class="aura-monitor-card-foot">内核 {{ server.kernel }} · 采集 {{ timeText(server.sampledAt) }}</footer>
         </details>
       </template>
+      <p v-if="server.checkedAt" class="aura-monitor-check-time">最近检查 {{ timeText(server.checkedAt) }}</p>
     </article>
   </section>
 </template>

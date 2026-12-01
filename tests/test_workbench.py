@@ -573,3 +573,80 @@ class RunLogIntegrationTests(unittest.TestCase):
         for value in ('https://ssh.example/app', 'https://admin@ssh.example', 'file://ssh.example'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 workbench.public_origin(value)
+
+
+class HardeningAndPersistenceTests(unittest.TestCase):
+    def test_login_rate_limiter_blocks_after_failures_and_resets_on_success(self):
+        limiter = auth.LoginRateLimiter(max_failures=3, base_lock_seconds=10, max_lock_seconds=60)
+        for _ in range(2):
+            self.assertFalse(limiter.authenticate('10.0.0.5', 'admin', 'wrong', checker=lambda u, p: False))
+        # Third failure triggers lockout.
+        self.assertFalse(limiter.authenticate('10.0.0.5', 'admin', 'wrong', checker=lambda u, p: False))
+        with self.assertRaises(auth.LoginThrottled) as ctx:
+            limiter.authenticate('10.0.0.5', 'admin', 'right', checker=lambda u, p: True)
+        self.assertGreaterEqual(ctx.exception.retry_after, 1)
+        # Different client is unaffected and resets cleanly on success.
+        self.assertFalse(limiter.authenticate('10.0.0.6', 'admin', 'wrong', checker=lambda u, p: False))
+        self.assertTrue(limiter.authenticate('10.0.0.6', 'admin', 'right', checker=lambda u, p: True))
+        self.assertNotIn('10.0.0.6', limiter.attempts)
+
+    def test_run_log_migrates_legacy_schema_and_enforces_retention(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as data:
+            path = Path(data) / 'legacy.sqlite3'
+            with sqlite3.connect(path) as db:
+                db.execute('CREATE TABLE runs (seq INTEGER PRIMARY KEY, id TEXT UNIQUE, updated INTEGER NOT NULL, details TEXT NOT NULL)')
+                db.execute('INSERT INTO runs (id, updated, details) VALUES (?, ?, ?)', (
+                    'old-1', 1000,
+                    '{"id":"old-1","name":"Legacy Deploy","user":"ops","phase":"succeeded","startedAt":5000,'
+                    '"target":{"name":"prod-1","host":"10.0.0.9","port":22},"steps":[{"name":"step","status":"succeeded"}]}'
+                ))
+            log = RunLog(path, max_entries=3)
+            page = log.page(server='prod-1', query='legacy', status='succeeded', since=4000)
+            self.assertEqual([item['id'] for item in page['runs']], ['old-1'])
+            for i in range(4):
+                log.save({'id': f'new-{i}', 'name': f'Job {i}', 'phase': 'succeeded', 'startedAt': 6000 + i})
+            retained = log.page(limit=10)['runs']
+            self.assertEqual([item['id'] for item in retained], ['new-3', 'new-2', 'new-1'])
+
+    def test_shell_hides_nonce_and_boot_from_child_environment(self):
+        actor = pwd.getpwuid(os.getuid()).pw_name
+        with tempfile.TemporaryDirectory() as home:
+            account = SimpleNamespace(pw_name=actor, pw_dir=home)
+            with patch('terminal.LOCAL_TERMINAL_ENABLED', True), patch('terminal.pwd.getpwuid', return_value=account):
+                terminal = Terminal({'kind': 'local', 'id': 'fixture'})
+            try:
+                with terminal.condition:
+                    self.assertTrue(terminal.condition.wait_for(lambda: terminal.ready, timeout=5))
+                    marker = Path(home) / 'env-check.txt'
+                    terminal.input(f'printenv OW_NONCE OW_BOOT OW_FILE_BOOT > {marker}; echo DONE >> {marker}\r')
+                    self.assertTrue(terminal.condition.wait_for(lambda: terminal.ready, timeout=5))
+                    self.assertEqual(marker.read_text().strip(), 'DONE')
+            finally:
+                terminal.close()
+
+    def test_terminal_events_waits_past_unrelated_terminal_activity(self):
+        import threading
+        watched = Mock()
+        watched.condition = threading.Condition()
+        watched.revision = 1
+        watched.events = Mock(return_value={'id': 'watched', 'revision': 2})
+        with patch.object(workbench, 'TERMS', {'watched': watched}):
+            result = {}
+
+            def reader():
+                result['data'] = workbench.terminal_events({'terminals': [{'id': 'watched', 'after': 1}]})
+
+            worker = threading.Thread(target=reader)
+            worker.start()
+            # Trigger an unrelated terminal notification first; reader should NOT return an empty packet.
+            workbench.terminal_changed()
+            worker.join(timeout=0.15)
+            self.assertTrue(worker.is_alive())
+            # Now update the watched terminal and notify.
+            with watched.condition:
+                watched.revision = 2
+            workbench.terminal_changed()
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(result['data']['packets'], [{'id': 'watched', 'revision': 2}])

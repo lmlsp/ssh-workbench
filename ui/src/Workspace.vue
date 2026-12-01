@@ -8,6 +8,7 @@ import Tabs from 'primevue/tabs';
 import TabList from 'primevue/tablist';
 import Tab from 'primevue/tab';
 import Select from 'primevue/select';
+import InputText from 'primevue/inputtext';
 import Popover from 'primevue/popover';
 import Files from './Files.vue';
 import Monitor from './Monitor.vue';
@@ -38,7 +39,15 @@ const connectionsOpen=ref(!narrow.value);
 const operationsOpen=ref(true);
 const operationsVisible=computed(()=>narrow.value?Boolean(state.value?.sidebarOpen):operationsOpen.value);
 const terminalDock=ref(null), tabsDock=ref(null), operationsDock=ref(null);
-const connections=computed(()=>(state.value?.connections||[]).filter(connection=>connection.kind!=='nested'));
+const serverSearch=ref('');
+const connections=computed(()=>{
+  const pinned=state.value?.pinnedItems||[];
+  const term=serverSearch.value.trim().toLocaleLowerCase();
+  return (state.value?.connections||[]).filter(connection=>connection.kind!=='nested'
+    &&[connection.name,connection.host,connection.user].join(' ').toLocaleLowerCase().includes(term))
+    .sort((a,b)=>Number(pinned.includes('servers/'+b.server))-Number(pinned.includes('servers/'+a.server)));
+});
+function connectionPinned(connection){return Boolean(state.value?.pinnedItems?.includes('servers/'+connection.server));}
 const operationTab={root:{'aria-controls':'sidebar-content'}};
 let unsubscribe;
 
@@ -81,6 +90,7 @@ onBeforeUnmount(()=>{
   <Teleport to="#aura-tools">
     <div class="aura-tools">
       <Button label="外观" size="small" severity="secondary" outlined aria-haspopup="dialog" @click="settings.toggle($event)" />
+      <Button v-if="state?.loggedIn" label="退出登录" size="small" severity="secondary" text @click="controls.logout?.()" />
     </div>
   </Teleport>
   <Popover ref="settings" class="aura-appearance" aria-label="外观设置">
@@ -123,6 +133,9 @@ onBeforeUnmount(()=>{
           </Tabs>
           <Button v-if="leftView==='servers'" label="添加连接" size="small" severity="secondary" outlined @click="controls.addConnection()" />
         </div>
+        <div v-if="leftView==='servers'" class="aura-connection-search">
+          <InputText v-model="serverSearch" type="search" size="small" aria-label="搜索服务器连接" placeholder="搜索名称、地址或用户" />
+        </div>
         <div v-if="leftView==='servers'" class="aura-connection-list" aria-label="已保存的服务器连接">
           <div v-for="connection in connections" :key="connection.id" class="aura-connection"
                :class="{selected:state?.connection===connection.id}">
@@ -130,12 +143,17 @@ onBeforeUnmount(()=>{
               <strong>{{ connection.name }}</strong>
               <p>{{ address(connection) }} · {{ connection.user }}</p>
             </div>
+            <Button class="pin-item" size="small" severity="secondary" text
+                    :label="connectionPinned(connection)?'★':'☆'" :aria-pressed="Boolean(connectionPinned(connection))"
+                    :aria-label="(connectionPinned(connection)?'取消置顶 ':'置顶 ')+connection.name"
+                    :title="connectionPinned(connection)?'取消置顶':'置顶'"
+                    @click="controls.togglePinned('servers',connection.server)" />
             <Button :label="connection.kind==='local'?'打开':'连接'" size="small"
                     :severity="state?.connection===connection.id?'primary':'secondary'"
                     :aria-label="connection.kind==='local'?'本机终端':'连接 '+connection.name"
                     @click="controls.connect(connection.id)" />
           </div>
-          <p v-if="!connections.length" class="aura-empty">添加 SSH 连接后，可以在这里打开终端。</p>
+          <p v-if="!connections.length" class="aura-empty">{{ serverSearch?'没有匹配的连接。':'添加 SSH 连接后，可以在这里打开终端。' }}</p>
         </div>
         <Files :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
         <Monitor v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />

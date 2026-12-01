@@ -268,7 +268,7 @@
 .aura-monitor-summary .monitor-updated { margin-left:auto; color:var(--muted); }
 .monitor-dot { width:6px; height:6px; border-radius:50%; background:#a0aab5; }
 .monitor-dot.online { background:#279c6b; }
-.monitor-dot.offline { background:#c45c61; }
+.monitor-dot.failed { background:#c45c61; }
 .aura-monitor-card { padding:10px; border:1px solid var(--line); border-radius:9px; background:var(--paper); box-shadow:0 1px 3px #203c5a0a; }
 .aura-monitor-card-head { display:flex; align-items:center; justify-content:space-between; gap:4px; }
 .aura-monitor-server-title { display:flex; align-items:center; flex-wrap:wrap; gap:5px; min-width:0; }
@@ -328,3 +328,10 @@
 .aura-monitor-details summary:focus-visible { outline:2px solid var(--primary); outline-offset:2px; border-radius:3px; }
 .aura-monitor-details .monitor-collapse-label,.aura-monitor-details[open] .monitor-expand-label { display:none; }
 .aura-monitor-details[open] .monitor-collapse-label { display:inline; }
+
+.aura-connection-search { padding:8px 10px 4px; }
+.aura-connection-search input { width:100%; font-size:13px; }
+.aura-connection { flex-wrap:wrap; }
+.aura-connection > div { flex:1 1 120px; }
+.aura-connection .pin-item { min-width:28px; padding:3px; }
+.aura-monitor-check-time { margin:8px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }

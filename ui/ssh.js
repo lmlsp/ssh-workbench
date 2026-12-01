@@ -8,6 +8,33 @@ const workspace = new TerminalWorkspace();
 const workspaceListeners = new Set();
 let lastWorkspaceState;
 let confirmTransferClose;
+const pinnedStorage='ssh-workbench.pinned.v1';
+let pinnedItems=[];
+try{
+  const saved=JSON.parse(localStorage.getItem(pinnedStorage));
+  if(Array.isArray(saved))pinnedItems=saved.filter(item=>typeof item==='string');
+}catch{}
+function isPinned(collection,id){return pinnedItems.includes(collection+'/'+id);}
+function filterItems(collection,items,query=''){
+  const term=query.trim().toLocaleLowerCase();
+  return items.filter(item=>[item.name,item.host,item.user,item.type].filter(Boolean).join(' ').toLocaleLowerCase().includes(term))
+    .sort((a,b)=>Number(isPinned(collection,b.id))-Number(isPinned(collection,a.id)));
+}
+function togglePinned(collection,id){
+  const key=collection+'/'+id;
+  pinnedItems=isPinned(collection,id)?pinnedItems.filter(item=>item!==key):[...pinnedItems,key];
+  try{localStorage.setItem(pinnedStorage,JSON.stringify(pinnedItems));}catch{}
+  renderLists();
+}
+function pinButton(collection,item){
+  const pinned=isPinned(collection,item.id),label=pinned?'取消置顶':'置顶';
+  const control=button(pinned?'★':'☆',()=>togglePinned(collection,item.id));
+  control.className='pin-item';
+  control.title=label;
+  control.setAttribute('aria-label',label+' '+item.name);
+  control.setAttribute('aria-pressed',String(pinned));
+  return control;
+}
 const passwordControls={
   commands:{input:'#edit-secret',toggle:'#toggle-secret',clear:'#clear-secret',endpoint:'password',hint:'例如 SSH 或 su 密码'},
   connections:{input:'#edit-ssh-password',toggle:'#toggle-ssh-password',clear:'#clear-ssh-password',endpoint:'connection-password',hint:'使用 SSH 密钥时可留空'},
@@ -48,9 +75,10 @@ function currentServer() {
 function workspaceState() {
   const terminal=workspace.active(), context=terminal?.packet?.context;
   const run=terminal?.packet?.run;
+  const loggedIn=!$('#workspace').hidden;
   return {
-    connections:state.model.connections, connection:terminal?.connectionId, server:currentServer()?.id, side:state.side,
-    workspace:state.view==='terminal'&&!$('#workspace').hidden,
+    loggedIn, pinnedItems, connections:state.model.connections, connection:terminal?.connectionId, server:currentServer()?.id, side:state.side,
+    workspace:state.view==='terminal'&&loggedIn,
     sidebarOpen:$('#terminal-sidebar').dataset.open==='true',
     terminalCount:workspace.panels.size,
     openCount:[...workspace.panels.values()].filter(panel=>!panel.meta.closed).length,
@@ -69,10 +97,26 @@ function workspaceState() {
   };
 }
 
+function sameWorkspaceValue(key, current, previous) {
+  if(current===previous)return true;
+  if(key==='automation') {
+    return Boolean(current&&previous)&&current.id===previous.id&&current.name===previous.name&&current.phase===previous.phase;
+  }
+  if(key==='otherTerminals') {
+    return Array.isArray(current)&&Array.isArray(previous)&&current.length===previous.length
+      &&current.every((item,index)=>item.id===previous[index].id&&item.label===previous[index].label);
+  }
+  if(key==='pinnedItems') {
+    return Array.isArray(current)&&Array.isArray(previous)&&current.length===previous.length
+      &&current.every((item,index)=>item===previous[index]);
+  }
+  return false;
+}
+
 function publishWorkspaceState() {
   if(!workspaceListeners.size)return;
   const snapshot=workspaceState();
-  if(lastWorkspaceState&&Object.keys(snapshot).every(key=>snapshot[key]===lastWorkspaceState[key]))return;
+  if(lastWorkspaceState&&Object.keys(snapshot).every(key=>sameWorkspaceValue(key,snapshot[key],lastWorkspaceState[key])))return;
   lastWorkspaceState=snapshot;
   for(const listener of workspaceListeners)listener(snapshot);
 }
@@ -111,6 +155,7 @@ function operationRow(collection,item,manage=false) {
     const copy=button('复制',()=>copyFlow(item.id,copy));
     actions.splice(1,0,copy);
   }
+  actions.unshift(pinButton(collection,item));
   actions.push(button('执行',()=>askRun(collection,item)));
   return row(item.name,detail,actions);
 }
@@ -124,6 +169,8 @@ function renderSidebar() {
   $$('[data-side]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.side===state.side)));
   publishWorkspaceState();
   const root=$('#sidebar-items');
+  $('#sidebar-search-wrap').hidden=state.side==='history';
+  $('#sidebar-search').placeholder=state.side==='flows'?'搜索流程':'搜索快捷指令';
   if(state.side==='history') {
     const history=active?.packet?.history || [];
     root.replaceChildren(...history.map(entry=>{
@@ -137,10 +184,11 @@ function renderSidebar() {
     message('#sidebar-empty',history.length?'':'执行过的命令会在终端返回提示符后显示。');
     return;
   }
-  const items=server?byServer(state.side,server.id):[];
+  const allItems=server?byServer(state.side,server.id):[];
+  const items=filterItems(state.side,allItems,$('#sidebar-search').value);
   root.replaceChildren(...items.map(item=>operationRow(state.side,item)));
-  message('#sidebar-empty',items.length?'':server?(state.side==='flows'?'这台服务器还没有自动化流程。':'这台服务器还没有快捷指令。'):'先选择服务器。');
-  if(server && !items.length) {
+  message('#sidebar-empty',items.length?'':allItems.length?'没有匹配的项目。':server?(state.side==='flows'?'这台服务器还没有自动化流程。':'这台服务器还没有快捷指令。'):'先选择服务器。');
+  if(server && !allItems.length) {
     const collection=state.side==='flows'&&byServer('commands',server.id).some(item=>!item.switchTo)?'flows':'commands';
     const item=document.createElement('li');
     item.append(button(collection==='flows'?'新建自动化流程':'新建快捷指令',()=>editInTerminal(collection)));
@@ -152,9 +200,9 @@ function renderLibrary() {
   const list=$('#library-server');
   const serverId=list.value;
   for(const [collection,target] of [['flows','#flow-list'],['commands','#command-list']]) {
-    const items=byServer(collection,serverId);
+    const items=filterItems(collection,byServer(collection,serverId),$('#library-search').value);
     $(target).replaceChildren(...items.map(item=>operationRow(collection,item,true)));
-    if(!items.length)$(target).append(row(collection==='flows'?'暂无自动化流程':'暂无快捷指令','',[]));
+    if(!items.length)$(target).append(row($('#library-search').value?'没有匹配的项目。':collection==='flows'?'暂无自动化流程':'暂无快捷指令','',[]));
   }
   $('#new-command').disabled=!serverId;
   $('#new-flow').disabled=!byServer('commands',serverId).some(item=>!item.switchTo);
@@ -175,11 +223,13 @@ function renderLists() {
   $('#attach-form').hidden=Boolean(local)&&!options.length;
   $('#attach-form button[type="submit"]').disabled=!options.length;
   select(selector,state.model.servers.map(server=>[server.id,server.name]),selector.value||currentServer()?.id||'');
-  $('#server-list').replaceChildren(...state.model.servers.map(server=>{
+  const servers=filterItems('servers',state.model.servers,$('#servers-search').value);
+  message('#server-search-empty',!servers.length&&state.model.servers.length?'没有匹配的服务器。':'');
+  $('#server-list').replaceChildren(...servers.map(server=>{
     const section=document.createElement('section'); section.className='server-group'; section.dataset.server=server.id;
     const header=document.createElement('header'), title=document.createElement('div'), heading=document.createElement('h2'), address=document.createElement('p');
     heading.textContent=server.name; address.textContent=endpoint(server); title.append(heading,address);
-    const tools=document.createElement('div'); tools.className='actions';
+    const tools=document.createElement('div'); tools.className='actions'; tools.append(pinButton('servers',server));
     if(server.kind==='local') {
       tools.append(button('打开本机终端',()=>connect(server.connections[0])));
       header.append(title,tools);section.append(header);return section;
@@ -389,14 +439,13 @@ function logAddress(target={}) {
   return target.port?`${host.includes(':')?`[${host}]`:host}:${target.port}`:host;
 }
 
-function logCounters(runs,labels,css) {
+function logCounters(runs,labels) {
   const count=Object.create(null);
   for(const run of runs)count[run.status]=(count[run.status]||0)+1;
   return labels.map(([status,label])=>{
-    const box=logElement('div',css);
-    const number=logElement('strong',css==='run-log-stat'?`run-log-stat-value ${status}`:null,
+    const box=logElement('div','run-log-stat');
+    const number=logElement('strong',`run-log-stat-value ${status}`,
       status==='total'?runs.length:count[status]||0);
-    if(css!=='run-log-stat')box.classList.add(status);
     box.append(logElement('span','run-log-stat-label',label),number);
     return box;
   });
@@ -476,8 +525,8 @@ function renderRunLog() {
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(run);
   }
-  const counts=[['total','记录'],['succeeded','成功'],['failed','失败'],['running','进行中'],['review','待核对']];
-  $('#run-log-summary').replaceChildren(...logCounters(runs,counts,'run-log-stat'));
+  const counts=[['total','已加载'],['succeeded','成功'],['failed','失败'],['running','进行中'],['review','待核对'],['paused','已暂停'],['cancelled','已结束']];
+  $('#run-log-summary').replaceChildren(...logCounters(runs,counts));
   const cards=$('#run-log-cards');cards.replaceChildren();
   for(const entries of groups.values()){
     const target=entries[0].target||{};
@@ -485,9 +534,7 @@ function renderRunLog() {
     const heading=logElement('header','run-server-card-head'),identity=logElement('div','run-server-identity');
     identity.append(logElement('strong','run-server-name',target.name||target.host||'未知服务器'),
       logElement('span','run-server-address',logAddress(target)));
-    heading.append(identity,logElement('span','run-server-count',`${entries.length} 条`));
-    const metrics=logElement('div','run-server-metrics');
-    metrics.append(...logCounters(entries,counts.slice(1),'run-server-metric'));
+    heading.append(identity,logElement('span','run-server-count',`已加载 ${entries.length} 条`));
     const list=logElement('div','run-server-runs');
     for(const run of entries){
       const row=button('',()=>selectRun(run.id));
@@ -500,10 +547,10 @@ function renderRunLog() {
         logBadge(run.status),logElement('span','run-log-row-duration',logDuration(run.elapsedMs)));
       list.append(row);
     }
-    card.append(heading,metrics,logElement('p','run-server-latest',`最近执行 ${logTime(entries[0].startedAt)}`),list);
+    card.append(heading,logElement('p','run-server-latest',`最近执行 ${logTime(entries[0].startedAt)}`),list);
     cards.append(card);
   }
-  $('#run-log-count').textContent=`${groups.size} 台服务器`;
+  $('#run-log-count').textContent=`已加载记录涉及 ${groups.size} 台服务器`;
   $('#run-log-loaded').textContent=`已加载 ${runs.length} 条`;
   $('#run-log-empty').hidden=Boolean(runs.length);
   $('#more-run-log').hidden=!before;
@@ -753,6 +800,9 @@ document.addEventListener('keydown',event=>{
   if(event.key==='Escape' && !event.defaultPrevented && !$('dialog[open]') && $('#terminal-sidebar').dataset.open==='true')setSidebarOpen(false,true);
 });
 $('#library-server').onchange=renderLibrary;
+$('#library-search').oninput=renderLibrary;
+$('#servers-search').oninput=renderLists;
+$('#sidebar-search').oninput=renderSidebar;
 $('#new-command').onclick=()=>openEditor('commands');$('#new-flow').onclick=()=>openEditor('flows');
 $('#add-server').onclick=()=>openEditor('connections');
 $('#edit-connection').onchange=()=>{
@@ -855,14 +905,20 @@ $('#delete-form').onsubmit=async event=>{
 
 function showLogin(){
   $$('dialog[open]').forEach(dialog=>dialog.close());workspace.visible=false;
+  workspace.subscription?.abort();workspace.subscription=null;
   $('#workbench-navigation').hidden=true;$('#workspace').hidden=true;$('#login').hidden=false;
-  workspace.layout();
+  workspace.layout();publishWorkspaceState();
+}
+async function logout(){
+  try{await api('logout',{});}catch{}
+  showLogin();
 }
 async function enter(){
   await load();await workspace.refresh(true);
   $('#workspace').hidden=false;$('#workbench-navigation').hidden=false;$('#login').hidden=true;
   const view=sessionStorage.getItem('workbenchView');
   show(['terminal','library','servers','run-log'].includes(view)?view:state.model.connections.length?'terminal':'servers');
+  publishWorkspaceState();
 }
 $('#login-form').onsubmit=async event=>{
   event.preventDefault();const submit=$('button[type="submit"]',event.currentTarget);submit.disabled=true;message('#login-error');
@@ -876,12 +932,14 @@ window.workbenchControls=Object.freeze({
     return ()=>workspaceListeners.delete(listener);
   },
   connect,
+  logout,
   focusConnection(connectionId){
     const panel=[...workspace.panels.values()].find(item=>!item.meta.closed&&item.connectionId===connectionId);
     if(!panel)return false;
     show('terminal');workspace.focus(panel.meta.id,true);return true;
   },
   request:api,
+  filterItems, togglePinned,
   focusTerminal(id){workspace.focus(id,true);},
   async leaveAutomation(terminalId,runId){
     const panel=workspace.panels.get(terminalId);

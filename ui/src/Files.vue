@@ -269,8 +269,11 @@ function closeDialog(confirmed=false) {
   resolver?.(confirmed);
 }
 
+watch(activeCount,count=>{
+  if(count>0&&!timer)timer=setInterval(updateJobs,450);
+  else if(count===0&&timer){clearInterval(timer);timer=null;}
+},{immediate:true});
 onMounted(()=>{
-  timer=setInterval(updateJobs,450);
   props.controls.onTransferClose(server=>new Promise(resolve=>{
     if(dialog.value){resolve(false);return;}
     dialogError.value='';
@@ -279,7 +282,7 @@ onMounted(()=>{
   }));
 });
 onBeforeUnmount(()=>{
-  clearInterval(timer);
+  if(timer){clearInterval(timer);timer=null;}
   resolveClose?.(false);
   props.controls.onTransferClose(null);
 });
