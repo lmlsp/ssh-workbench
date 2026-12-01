@@ -4,6 +4,7 @@ import Button from 'primevue/button';
 import Dialog from 'primevue/dialog';
 import InputText from 'primevue/inputtext';
 import ProgressBar from 'primevue/progressbar';
+import Select from 'primevue/select';
 
 const props=defineProps({ state:Object, visible:Boolean, controls:{type:Object,required:true} });
 const folders=reactive(new Map());
@@ -32,6 +33,21 @@ const dialog=ref(null);
 const field=ref('');
 const dialogError=ref('');
 const submitting=ref(false);
+const recovering=ref(false);
+const fileBlock=computed(()=>{
+  const state=props.state;
+  if(!state?.terminalId)return {title:'先打开一个终端',detail:'在左侧「服务器」选择连接，登录后即可操作文件。'};
+  if(state.terminalClosed)return {title:'终端已断开',detail:'请切换到已连接的终端，或从「服务器」重新打开连接。'};
+  if(folder.value?.loading)return {title:'正在读取目录…'};
+  if(state.fileTransfer)return {title:'此终端正在传输文件',detail:'传输完成后即可操作，也可在底部「传输」面板取消。'};
+  if(state.automation){
+    if(state.automation.phase==='stopping')return {title:'正在退出自动化…',detail:'完成后会自动更新可用操作。'};
+    return {title:'自动化流程仍占用此终端',detail:`「${state.automation.name}」${state.automation.phase==='paused'?'已暂停':'正在执行'}。退出后将放弃剩余步骤，当前命令会留在终端。`,leave:true};
+  }
+  if(!state.user)return {title:'正在连接或等待登录',detail:state.inputNotice||'请在终端完成登录，出现命令提示符后即可操作文件。'};
+  if(!state.filesReady)return {title:'终端正在执行命令或等待输入',detail:state.inputNotice||'请在终端完成当前操作，或切换到其它空闲终端。'};
+  return null;
+});
 let resolveClose;
 let uploadDestination;
 let updating=false;
@@ -52,6 +68,20 @@ function target(directory) {
 
 function sameTarget(destination) {
   return destination.scope===scope.value;
+}
+
+async function leaveAutomation() {
+  const {terminalId,automation}=props.state;
+  if(!automation)return;
+  recovering.value=true;
+  apiError.value='';
+  try{
+    await props.controls.leaveAutomation(terminalId,automation.id);
+  }catch(error){
+    apiError.value=error.message;
+  }finally{
+    recovering.value=false;
+  }
 }
 
 function locationKey(terminal, scope) {
@@ -257,8 +287,17 @@ onBeforeUnmount(()=>{
 
 <template>
   <section v-if="visible" class="aura-files" aria-label="远程文件">
-    <p v-if="!scope" class="aura-empty">打开终端后，即可查看该服务器的文件。</p>
-    <template v-else>
+    <div v-if="fileBlock" class="file-availability" role="status">
+      <strong>{{ fileBlock.title }}</strong>
+      <p v-if="fileBlock.detail">{{ fileBlock.detail }}</p>
+      <Button v-if="fileBlock.leave" label="退出自动化" size="small" severity="secondary" outlined
+              :loading="recovering" @click="leaveAutomation"/>
+      <Select v-if="state?.otherTerminals?.length" :modelValue="null" :options="state.otherTerminals"
+              optionLabel="label" optionValue="id" placeholder="切换终端" aria-label="切换终端"
+              size="small" @update:modelValue="controls.focusTerminal($event)" />
+    </div>
+    <p v-if="apiError||folder?.error" class="file-error" role="alert">{{ apiError||folder.error }}</p>
+    <template v-if="scope">
       <div class="file-target">
         <strong>{{ state.terminalName }} <span>· {{ state.user }}</span></strong>
         <button class="terminal-directory" :disabled="!canBrowse" :title="state.directory"
@@ -292,9 +331,6 @@ onBeforeUnmount(()=>{
         <input ref="fileInput" type="file" hidden @change="chooseFile">
         <Button label="新建文件夹" size="small" severity="secondary" outlined :disabled="!canTransfer" @click="createFolder"/>
       </div>
-      <p v-if="apiError||folder?.error" class="file-error" role="alert">{{ apiError||folder.error }}</p>
-      <p v-else-if="folder?.loading" class="file-notice" role="status">正在读取目录…</p>
-      <p v-else-if="!state.filesReady" class="file-notice" role="status">终端空闲并返回命令提示符后，可以操作文件。</p>
       <ul v-if="visibleEntries.length" class="file-list" aria-label="目录内容">
         <li v-for="entry in visibleEntries" :key="entry.name">
           <button v-if="entry.kind==='directory'" class="file-item folder-item" :disabled="!canBrowse" :title="entry.name"

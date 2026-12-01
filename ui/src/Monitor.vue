@@ -35,6 +35,9 @@ function bytes(value) {
   const index=Math.min(Math.floor(Math.log(value)/Math.log(1024)),units.length-1);
   return `${(value/1024**index).toFixed(index?1:0)} ${units[index]}`;
 }
+function busiestDisk(server) {
+  return (server.disks||[]).reduce((peak,disk)=>!peak||disk.percent>peak.percent?disk:peak,null);
+}
 function rate(value) { return `${bytes(value)}/s`; }
 function duration(value) {
   const seconds=Math.max(0,Number(value)||0), days=Math.floor(seconds/86400), hours=Math.floor(seconds%86400/3600), minutes=Math.floor(seconds%3600/60);
@@ -99,37 +102,49 @@ onBeforeUnmount(()=>{if(timer)clearInterval(timer);});
             <div class="monitor-track"><i class="memory" :style="{width:percent(server.memoryPercent)}"></i></div>
             <small>{{ bytes(server.memoryUsed) }} / {{ bytes(server.memoryTotal) }}</small>
           </div>
-          <div class="aura-monitor-metric">
-            <div><span>Swap</span><b>{{ percent(server.swapPercent) }}</b></div>
-            <div class="monitor-track"><i class="swap" :style="{width:percent(server.swapPercent)}"></i></div>
-            <small>{{ bytes(server.swapUsed) }} / {{ bytes(server.swapTotal) }}</small>
-          </div>
-          <div class="aura-monitor-metric monitor-load">
-            <div><span>系统负载</span><b>{{ server.load?.[0]??'—' }}</b></div>
-            <small>1 / 5 / 15 分钟</small>
-            <strong>{{ server.load?.join(' / ')||'—' }}</strong>
-          </div>
         </div>
+        <div v-if="busiestDisk(server)" class="aura-monitor-disk-summary">
+          <div><span>磁盘</span><b>{{ percent(busiestDisk(server).percent) }}</b></div>
+          <div class="monitor-track"><i :class="{warning:busiestDisk(server).percent>=80}"
+               :style="{width:percent(busiestDisk(server).percent)}"></i></div>
+          <small :title="busiestDisk(server).mount">已采集分区中最高 · {{ busiestDisk(server).mount }}</small>
+        </div>
+        <p v-else class="aura-monitor-message">磁盘数据暂不可用</p>
 
-        <section v-if="server.disks?.length" class="aura-monitor-section">
-          <header><strong>磁盘分区</strong><small>{{ server.disks.length }} 个挂载点</small></header>
-          <div v-for="disk in server.disks" :key="disk.mount" class="aura-monitor-disk">
-            <div><b>{{ disk.mount }}</b><span>{{ bytes(disk.used) }} / {{ bytes(disk.total) }}</span><strong>{{ disk.percent }}%</strong></div>
-            <div class="monitor-track"><i :class="{warning:disk.percent>=80}" :style="{width:percent(disk.percent)}"></i></div>
+        <details class="aura-monitor-details">
+          <summary><span class="monitor-expand-label">更多指标</span><span class="monitor-collapse-label">收起详情</span></summary>
+          <div class="aura-monitor-metrics">
+            <div class="aura-monitor-metric">
+              <div><span>Swap</span><b>{{ percent(server.swapPercent) }}</b></div>
+              <div class="monitor-track"><i class="swap" :style="{width:percent(server.swapPercent)}"></i></div>
+              <small>{{ bytes(server.swapUsed) }} / {{ bytes(server.swapTotal) }}</small>
+            </div>
+            <div class="aura-monitor-metric monitor-load">
+              <div><span>系统负载</span><b>{{ server.load?.[0]??'—' }}</b></div>
+              <small>1 / 5 / 15 分钟</small>
+              <strong>{{ server.load?.join(' / ')||'—' }}</strong>
+            </div>
           </div>
-        </section>
+          <section v-if="server.disks?.length" class="aura-monitor-section">
+            <header><strong>磁盘分区</strong><small>{{ server.disks.length }} 个挂载点</small></header>
+            <div v-for="disk in server.disks" :key="disk.mount" class="aura-monitor-disk">
+              <div><b>{{ disk.mount }}</b><span>{{ bytes(disk.used) }} / {{ bytes(disk.total) }}</span><strong>{{ disk.percent }}%</strong></div>
+              <div class="monitor-track"><i :class="{warning:disk.percent>=80}" :style="{width:percent(disk.percent)}"></i></div>
+            </div>
+          </section>
 
-        <div class="aura-monitor-io">
-          <div><span>↓ 网络接收</span><b>{{ rate(server.networkRxRate) }}</b><small>累计 {{ bytes(server.networkRxBytes) }}</small></div>
-          <div><span>↑ 网络发送</span><b>{{ rate(server.networkTxRate) }}</b><small>累计 {{ bytes(server.networkTxBytes) }}</small></div>
-          <div><span>磁盘读取</span><b>{{ rate(server.diskReadRate) }}</b></div>
-          <div><span>磁盘写入</span><b>{{ rate(server.diskWriteRate) }}</b></div>
-        </div>
-        <div class="aura-monitor-system">
-          <span>运行 {{ duration(server.uptimeSeconds) }}</span><span>{{ server.os }}</span>
-          <span>进程 {{ server.processes }}</span><span>TCP {{ server.tcpConnections }}</span>
-        </div>
-        <footer class="aura-monitor-card-foot">内核 {{ server.kernel }} · 采集 {{ timeText(server.sampledAt) }}</footer>
+          <div class="aura-monitor-io">
+            <div><span>↓ 网络接收</span><b>{{ rate(server.networkRxRate) }}</b><small>累计 {{ bytes(server.networkRxBytes) }}</small></div>
+            <div><span>↑ 网络发送</span><b>{{ rate(server.networkTxRate) }}</b><small>累计 {{ bytes(server.networkTxBytes) }}</small></div>
+            <div><span>磁盘读取</span><b>{{ rate(server.diskReadRate) }}</b></div>
+            <div><span>磁盘写入</span><b>{{ rate(server.diskWriteRate) }}</b></div>
+          </div>
+          <div class="aura-monitor-system">
+            <span>运行 {{ duration(server.uptimeSeconds) }}</span><span>{{ server.os }}</span>
+            <span>进程 {{ server.processes }}</span><span>TCP {{ server.tcpConnections }}</span>
+          </div>
+          <footer class="aura-monitor-card-foot">内核 {{ server.kernel }} · 采集 {{ timeText(server.sampledAt) }}</footer>
+        </details>
       </template>
     </article>
   </section>

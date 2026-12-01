@@ -47,6 +47,7 @@ function currentServer() {
 
 function workspaceState() {
   const terminal=workspace.active(), context=terminal?.packet?.context;
+  const run=terminal?.packet?.run;
   return {
     connections:state.model.connections, connection:terminal?.connectionId, server:currentServer()?.id, side:state.side,
     workspace:state.view==='terminal'&&!$('#workspace').hidden,
@@ -56,6 +57,12 @@ function workspaceState() {
     splitLayout:workspace.tiled?workspace.splitLayout.preset:'single',
     terminalName:terminal?.connectionName, user:context?.user, directory:context?.directory,
     terminalId:terminal?.meta.id, fileTransfer:terminal?.packet?.fileTransfer,
+    terminalClosed:Boolean(terminal?.meta.closed),
+    terminalReady:Boolean(terminal?.packet?.ready),
+    inputNotice:terminal?.packet?.inputNotice||'',
+    automation:activePhases.includes(run?.phase)?{id:run.id,name:run.name,phase:run.phase}:null,
+    otherTerminals:[...workspace.panels.values()].filter(panel=>panel!==terminal&&!panel.meta.closed)
+      .map(panel=>({id:panel.meta.id,label:`终端 ${panel.ordinal} · ${panel.connectionName} · ${panel.packet?.context?.user||'连接中'}`})),
     filesReady:Boolean(terminal?.packet?.ready&&!terminal.meta.closed
       &&!activePhases.includes(terminal.packet.run?.phase)&&!terminal.packet.fileTransfer),
     terminalStatus:terminal?(terminal.meta.closed?'已断开':!context?'正在连接':terminal.packet.ready?'就绪':'终端忙碌'):'',
@@ -875,6 +882,13 @@ window.workbenchControls=Object.freeze({
     show('terminal');workspace.focus(panel.meta.id,true);return true;
   },
   request:api,
+  focusTerminal(id){workspace.focus(id,true);},
+  async leaveAutomation(terminalId,runId){
+    const panel=workspace.panels.get(terminalId);
+    if(!panel||panel.meta.closed||panel.packet?.run?.id!==runId
+      ||!activePhases.includes(panel.packet.run.phase))throw new Error('终端或流程状态已变化，请重试。');
+    await api(`${panel.path}/control`,{action:'leave'});
+  },
   setSidebarOpen(open){setSidebarOpen(open);},
   onTransferClose(handler){confirmTransferClose=handler;},
   addConnection(){openEditor('connections');},
