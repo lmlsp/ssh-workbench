@@ -7,6 +7,7 @@ import ProgressBar from 'primevue/progressbar';
 
 const props=defineProps({ state:Object, visible:Boolean, controls:{type:Object,required:true} });
 const folders=reactive(new Map());
+const locations=new Map();
 const jobs=reactive(new Map());
 const request=(path,data)=>props.controls.request(path,data);
 // Directory snapshots belong to a server/login identity, not an individual
@@ -53,6 +54,10 @@ function sameTarget(destination) {
   return destination.scope===scope.value;
 }
 
+function locationKey(terminal, scope) {
+  return JSON.stringify([terminal,scope]);
+}
+
 function bytes(value) {
   const units=['B','KB','MB','GB','TB','PB'];
   let i=0;
@@ -64,48 +69,48 @@ function pathFor(directory,name) {
   return directory.replace(/\/$/,'')+'/'+name;
 }
 
-async function browse(directory,force=false) {
-  if(!directory||!props.state?.filesReady||!scope.value)return;
+async function browse(directory) {
+  if(!directory||!canBrowse.value||!scope.value)return;
   const destination=target(directory);
-  if(!folder.value)folders.set(destination.scope,{directory:'',home:'',entries:[],loading:false,error:'',requestId:0});
+  if(!folder.value)folders.set(destination.scope,{directory:'',home:'',entries:[],loading:false,error:''});
   const view=folders.get(destination.scope);
-  if(view.loading&&!force)return;
-  const requestId=(view.requestId||0)+1;
-  view.requestId=requestId;
+  const terminalDirectory=props.state.directory;
+  if(view.terminal!==destination.terminal||view.terminalDirectory!==terminalDirectory){
+    Object.assign(view,{directory:'',home:'',entries:[]});
+  }
+  view.terminal=destination.terminal;
+  view.terminalDirectory=terminalDirectory;
   view.loading=true;
   view.error='';
   apiError.value='';
   try{
     const result=await request('files',{mode:'list',...destination});
-    if(view.requestId!==requestId)return;
     Object.assign(view,result);
+    locations.set(locationKey(destination.terminal,destination.scope),{terminalDirectory,directory:result.directory});
     if(sameTarget(destination)&&destination.terminal===props.state?.terminalId)pathInput.value=result.directory;
   }catch(error){
-    if(view.requestId===requestId)view.error=error.message;
+    view.error=error.message;
   }finally{
-    if(view.requestId===requestId)view.loading=false;
+    view.loading=false;
   }
 }
 
-watch(scope,()=>{pathInput.value=folder.value?.directory||''; apiError.value='';});
+watch([scope,()=>props.state?.terminalId],()=>{pathInput.value=folder.value?.directory||''; apiError.value='';});
 watch([()=>folder.value?.directory,()=>props.visible],()=>{
   const nav=breadcrumbNav.value;
   if(nav)nav.scrollLeft=nav.scrollWidth;
 },{flush:'post'});
 watch([scope,()=>props.state?.terminalId,()=>props.state?.directory,()=>props.visible,
-  ()=>props.state?.filesReady,()=>props.state?.workspace],(current,previous)=>{
-  const [currentScope,terminalId,directory,visible,ready,workspace]=current;
-  if(!currentScope||!terminalId||!directory||!visible||!ready||!workspace)return;
-  const terminalChanged=!previous||previous[1]!==terminalId;
-  const directoryChanged=!previous||previous[2]!==directory;
-  const becameVisible=!previous||!previous[3];
-  const becameReady=!previous||!previous[4];
-  const view=folders.get(currentScope);
-  if(terminalChanged||directoryChanged||becameVisible||!view||view.refresh||becameReady&&!view.loading){
-    if(view)view.refresh=false;
-    // Force a fresh snapshot on terminal switches, even if another request for
-    // this shared server/user scope is still in flight.
-    void browse(directory,true);
+  ()=>props.state?.filesReady,()=>props.state?.workspace,()=>folder.value?.loading,()=>folder.value?.refresh],()=>{
+  const {terminalId,directory,workspace}=props.state||{};
+  if(!scope.value||!terminalId||!directory||!props.visible||!canBrowse.value||!workspace)return;
+  const view=folder.value;
+  if(!view||view.terminal!==terminalId||view.terminalDirectory!==directory){
+    const last=locations.get(locationKey(terminalId,scope.value));
+    void browse(last?.terminalDirectory===directory?last.directory:directory);
+  }else if(view.refresh){
+    view.refresh=false;
+    void browse(view.directory||directory);
   }
 },{flush:'post',immediate:true});
 

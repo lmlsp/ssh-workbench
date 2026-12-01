@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import math
 import os
 import subprocess
 import threading
@@ -20,8 +21,8 @@ _CACHE_LOCK = threading.Lock()
 # Keep the remote probe self-contained: Bash and /proc are available on the Linux
 # hosts already supported by SSH Workbench. No package installation or sudo needed.
 PROBE = r'''set -eu
-cpu_snapshot() { awk '$1=="cpu" {total=0; for(i=2;i<=NF;i++) total+=$i; idle=$5+$6; printf "%.0f %.0f\n",total,idle; exit}' /proc/stat; }
-net_snapshot() { awk 'NR>2 {sub(":","",$1); if($1!="lo") {rx+=$2; tx+=$10}} END {printf "%.0f %.0f\n",rx,tx}' /proc/net/dev; }
+cpu_snapshot() { awk '$1=="cpu" {total=0; for(i=2;i<=NF && i<=9;i++) total+=$i; idle=$5+$6; printf "%.0f %.0f\n",total,idle; exit}' /proc/stat; }
+net_snapshot() { awk -F '[:[:space:]]+' 'NR>2 {sub(/^[[:space:]]+/,""); if($1!="lo") {rx+=$2; tx+=$10}} END {printf "%.0f %.0f\n",rx,tx}' /proc/net/dev; }
 io_snapshot() {
   for file in /sys/block/*/stat; do
     [ -r "$file" ] || continue
@@ -66,9 +67,10 @@ df -P -B1 / /var /home /opt /data 2>/dev/null | awk 'NR>1 && !seen[$6]++ {gsub(/
 
 def _number(value, default=0):
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return default
+    return number if math.isfinite(number) else default
 
 
 def parse_probe(output, sampled_at=None):
@@ -143,7 +145,7 @@ def _run_probe(connection, password):
                            WORKBENCH_SSH_TICKET=ticket.path)
         result = subprocess.run(args if connection.get('kind') == 'local' else [*args, 'bash -s'],
                                 input=PROBE, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=9, check=True, env=env)
+                                timeout=9, check=True, env=env, start_new_session=True)
         return parse_probe(result.stdout)
     finally:
         if ticket:

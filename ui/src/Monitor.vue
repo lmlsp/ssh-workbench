@@ -4,12 +4,10 @@ import Button from 'primevue/button';
 import Tag from 'primevue/tag';
 
 const props=defineProps({
-  state:{type:Object,default:null},
   controls:{type:Object,required:true},
   visible:{type:Boolean,default:false},
 });
 const servers=ref([]), loading=ref(false), error=ref(''), generatedAt=ref('');
-const refreshAfter=ref(12);
 const onlineCount=computed(()=>servers.value.filter(server=>server.status==='online').length);
 const offlineCount=computed(()=>servers.value.filter(server=>server.status==='offline').length);
 let timer=null, inFlight=false;
@@ -23,7 +21,6 @@ async function refresh() {
     const result=await props.controls.request('monitor');
     servers.value=result.servers||[];
     generatedAt.value=result.generatedAt||'';
-    refreshAfter.value=result.refreshAfter||12;
   } catch (cause) {
     error.value=cause.message||'读取服务器监控失败';
   } finally {

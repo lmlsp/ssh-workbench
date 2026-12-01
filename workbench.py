@@ -26,6 +26,20 @@ from run_log import RunLog
 from terminal import ACTIVE, Terminal
 
 
+def public_origin(value):
+    if not value:
+        return ''
+    parsed = urlsplit(value.rstrip('/'))
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.path or parsed.query or parsed.fragment or re.search(r'[\s?#]', value)):
+        raise ValueError('WORKBENCH_PUBLIC_ORIGIN must be an HTTP or HTTPS origin')
+    authority = parsed.netloc.casefold()
+    if parsed.port == (443 if parsed.scheme == 'https' else 80):
+        authority = authority.rpartition(':')[0]
+    return f'{parsed.scheme}://{authority}'
+
+
 BIND_ADDRESS = os.environ.get('WORKBENCH_BIND_ADDRESS', '127.0.0.1')
 TLS_CERT = os.environ.get('WORKBENCH_TLS_CERT', '')
 TLS_KEY = os.environ.get('WORKBENCH_TLS_KEY', '')
@@ -35,8 +49,9 @@ ALLOW_HTTP = os.environ.get('WORKBENCH_ALLOW_HTTP') == '1'
 COOKIE_NAME = 'ssh_workbench_lan_http' if ALLOW_HTTP and not TLS_CERT else 'ssh_workbench'
 HOST = f'{BIND_ADDRESS}:{PORT}'
 ORIGIN = ('https://' if TLS_CERT else 'http://') + HOST
-PUBLIC_ORIGIN = os.environ.get('WORKBENCH_PUBLIC_ORIGIN', '').rstrip('/')
-ALLOWED_ORIGINS = {ORIGIN, PUBLIC_ORIGIN} - {''}
+PUBLIC_ORIGIN = public_origin(os.environ.get('WORKBENCH_PUBLIC_ORIGIN', ''))
+ALLOWED_ORIGINS = {origin for origin in (ORIGIN, PUBLIC_ORIGIN) if origin}
+ALLOWED_HOSTS = {urlsplit(origin).netloc for origin in ALLOWED_ORIGINS}
 STORE = Store()
 RUN_LOG = RunLog(DATA / 'run-log.sqlite3')
 SESSIONS = {}
@@ -45,21 +60,6 @@ TERMS = {}
 FILE_JOBS = {}
 FILE_LOCK = threading.Lock()
 FILE_ROUTE = re.compile(r'/api/files/([A-Za-z0-9_-]{22})/(upload|download|status|cancel)')
-
-
-def trusted_host(value):
-    if value == HOST:
-        return True
-    if not PUBLIC_ORIGIN:
-        return False
-    try:
-        expected = urlsplit(PUBLIC_ORIGIN)
-        supplied = urlsplit('//' + (value or ''))
-        port = supplied.port
-        expected_port = 443 if expected.scheme == 'https' else 80
-        return bool(expected.hostname and supplied.hostname == expected.hostname and port in (None, expected_port))
-    except ValueError:
-        return False
 MAX_TERMINALS = 12
 TERMINAL_EVENTS = threading.Condition()
 TERMINAL_REVISION = 0
@@ -109,17 +109,18 @@ def record_run(entry):
         logging.exception('Could not save workbench run results')
 
 
-def recent_runs(before, limit=30, server=None, query=None, status=None, since=None):
+def recent_runs(before, **filters):
     with TERM_LOCK:
-        result = RUN_LOG.page(before, limit=limit, server=server, query=query, status=status, since=since)
         live_ids = {term.run['id'] for term in TERMS.values() if term.run}
-    for entry in result['runs']:
-        if entry['phase'] in ACTIVE and entry['id'] not in live_ids:
+
+    def reconcile(entry):
+        if entry.get('phase') in ACTIVE and entry['id'] not in live_ids:
             entry.update(phase='disconnected', message='工作台会话已结束，请在服务器核对步骤结果。')
-            for step in entry['steps']:
+            for step in entry.get('steps', []):
                 if step['status'] == 'running':
                     step['status'] = 'needs-review'
-    return result
+
+    return RUN_LOG.page(before, reconcile=reconcile, **filters)
 
 
 def open_terminal(data):
@@ -167,7 +168,68 @@ def execute_on_terminal(data):
             if not term.ready:
                 raise ValueError('选中的终端正在执行命令或等待输入，请等命令提示符出现后再执行')
             if replacement:
-               �^�o+^����ם    if managed:
+                term.control('leave')
+            term.begin(name, steps, password, kind)
+            return {'id': term.id}
+
+
+def save_operation(collection, data):
+    if collection != 'commands' or 'terminal' not in data:
+        return STORE.save(collection, data)
+    with TERM_LOCK:
+        term = TERMS.get(data['terminal'])
+        if not term:
+            raise ValueError('终端已不存在')
+        with term.condition:
+            endpoint = term.endpoint
+            if term.closed or endpoint.get('kind') != 'nested' or endpoint['id'] != data.get('connection'):
+                raise ValueError('请回到保存此指令的 SSH 连接')
+            return STORE.save(collection, data, nested=endpoint)
+
+
+def terminal_events(data):
+    requested = data.get('terminals')
+    if not isinstance(requested, list) or not 1 <= len(requested) <= 2 * MAX_TERMINALS:
+        raise ValueError('请选择要显示的终端')
+    with TERM_LOCK:
+        watched, missing = [], []
+        for item in requested:
+            identifier, after = item.get('id'), item.get('after')
+            if not isinstance(identifier, str) or type(after) is not int or after < -1:
+                raise ValueError('无效的终端位置')
+            if identifier in TERMS:
+                watched.append((TERMS[identifier], after))
+            else:
+                missing.append(identifier)
+
+    def available():
+        packets = []
+        for term, after in watched:
+            with term.condition:
+                if term.revision > after:
+                    packets.append(term.events(after, False))
+        return packets
+
+    # Snapshot the global revision first, then check the individual sessions without that lock.
+    with TERMINAL_EVENTS:
+        observed = TERMINAL_REVISION
+    packets = available()
+    if not packets and not missing:
+        with TERMINAL_EVENTS:
+            TERMINAL_EVENTS.wait_for(lambda: TERMINAL_REVISION != observed, timeout=18)
+        packets = available()
+    return {'packets': packets, 'missing': missing}
+
+
+def delete_configuration(data, preview):
+    with TERM_LOCK:
+        active = set()
+        for term in TERMS.values():
+            with term.condition:
+                managed = term.run and term.run['phase'] in ACTIVE
+                manual = term.context is not None and not term.ready
+                if not term.closed:
+                    if managed:
                         active.add(term.run['connection'])
                     if manual:
                         active.add(term.endpoint['id'])
@@ -246,7 +308,8 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, post=False, head=False):
         parsed = urlsplit(self.path)
         path = parsed.path
-        if not trusted_host(self.headers.get('Host')) or post and self.headers.get('Origin') not in ALLOWED_ORIGINS:
+        origin = self.headers.get('Origin', '')
+        if self.headers.get('Host', '').casefold() not in ALLOWED_HOSTS or post and origin not in ALLOWED_ORIGINS:
             self.respond(403, {'error': '请使用工作台配置的访问地址'}, head=head)
             return
         try:
@@ -293,14 +356,14 @@ class Handler(BaseHTTPRequestHandler):
                         del SESSIONS[old]
                     SESSIONS[token] = now + 8 * 60 * 60
                 cookie = f'{COOKIE_NAME}={token}; Path=/; SameSite=Strict; HttpOnly'
-                self.respond(200, {'ok': True}, cookie=cookie + ('; Secure' if TLS_CERT or PUBLIC_ORIGIN.startswith('https://') else ''))
+                self.respond(200, {'ok': True}, cookie=cookie + ('; Secure' if origin.startswith('https://') else ''))
                 return
             if not self.authorized():
                 self.respond(401, {'error': '请先登录'}, head=head)
                 return
             if not post and path == '/api/state':
                 self.respond(200, STORE.current())
-            elif not post and path == '/api/monitor':
+            elif not post and not head and path == '/api/monitor':
                 self.respond(200, monitor_snapshot(STORE))
             elif not post and path == '/api/run-log':
                 query = parse_qs(parsed.query)
@@ -318,7 +381,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('无效的执行日志时间范围')
                 if status not in ('', 'succeeded', 'failed', 'running', 'paused', 'cancelled', 'review'):
                     raise ValueError('无效的执行日志状态')
-                self.respond(200, recent_runs(before, limit, server, keyword, status or None, since))
+                self.respond(200, recent_runs(before, limit=limit, server=server, query=keyword,
+                                              status=status, since=since), head=head)
             elif not post and path == '/api/terminals':
                 self.respond(200, terminal_list())
             elif post and path == '/api/terminal':

@@ -90,7 +90,32 @@
 .sidebar-empty { padding:4px 13px 7px; margin:0; }
 #sidebar-content { display:flex; flex-direction:column; min-height:0; }
 .sidebar-items { list-style:none; padding:0 12px 6px; margin:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
-.sidebar-items li { display:flex; align-items:center; justify-conteß]¸o+^²‰¢¶×utton { font-size:20px; padding:1px 8px; }
+.sidebar-items li { display:flex; align-items:center; justify-content:space-between; gap:7px; padding:8px 0; border-top:1px solid #e5ebf3; }
+.sidebar-items li:has(code) { display:block; }
+.sidebar-items strong { font-size:.88rem; overflow-wrap:anywhere; }
+.sidebar-items code { display:block; color:#213754; background:var(--surface); border-radius:5px; padding:4px 6px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; max-height:84px; overflow:auto; }
+.sidebar-items button { font-size:.79rem; min-height:28px; padding:3px 7px; }
+.sidebar-items li:has(code) button { margin-top:5px; }
+.sidebar-items p { font-size:.78rem; margin-top:1px; overflow-wrap:anywhere; }
+.sidebar-toggle,.sidebar-hide { display:none; }
+.run-info { border-top:1px solid #cfdced; padding:8px 11px; background:#eef4fd; }
+.run-info p { margin:0; color:#29466e; font-weight:650; font-size:.9rem; }
+.run-info ol { display:flex; flex-wrap:wrap; gap:4px 20px; margin:4px 0; padding-left:20px; font-size:.78rem; color:#495e79; }
+.run-info li[data-status=failed] { color:var(--error); }.run-info li[data-status=succeeded] { color:var(--success); }
+.run-info.run-complete .run-steps,.run-info.run-complete .run-controls { display:none; }
+.run-info.run-complete p { color:var(--success); }
+.run-info button { font-size:.78rem; min-height:28px; padding:3px 7px; }
+.server-groups { display:grid; gap:12px; }
+.server-group { border:1px solid var(--line); border-radius:10px; background:var(--paper); min-width:0; overflow:hidden; }
+.server-group header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; background:var(--surface); border-bottom:1px solid var(--line); }
+.server-group header h2,.server-group header p { margin:0; }
+.server-group header p { font-size:.85rem; }
+.server-group .items { border:0; border-radius:0; }
+.danger-link { color:var(--error); }.danger-fill { background:#a5253d; border-color:#a5253d; color:white; }.danger-fill:hover:not(:disabled) { background:#861d30; border-color:#861d30; }
+.editor-dialog { width:min(680px,calc(100% - 30px)); max-height:90vh; overflow:auto; border:1px solid var(--control-line); border-radius:13px; padding:20px; color:var(--ink); }
+.editor-dialog::backdrop { background:#142b4a64; }
+.dialog-title { display:flex; align-items:center; justify-content:space-between; gap:8px; }.dialog-title h2 { margin:0; }
+.icon-button { font-size:20px; padding:1px 8px; }
 .editor-dialog form,.editor-dialog form>div:not(.actions):not(.dialog-title),#command-fields { display:grid; gap:8px; }
 .editor-dialog .form-row { display:flex !important; flex-wrap:wrap; gap:9px; align-items:end; }
 .editor-dialog [hidden].form-row { display:none !important; }
@@ -145,8 +170,6 @@
   .sidebar-toggle { display:block; position:fixed; z-index:11; right:12px; bottom:calc(14px + env(safe-area-inset-bottom)); min-height:42px; box-shadow:0 3px 12px #17315a38; }
 }
 
-/* Server-grouped execution history: compact cards in the main area and a
-   persistent detail panel. Keep the existing workbench shell unchanged. */
 .run-log-page { padding-top:18px; }
 .run-log-heading { margin-bottom:10px; }
 .run-log-heading p { margin-top:4px; }

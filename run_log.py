@@ -43,7 +43,7 @@ class RunLog:
                        'ON CONFLICT(id) DO UPDATE SET updated=excluded.updated, details=excluded.details',
                        (entry['id'], int(time.time() * 1000), json.dumps(entry, ensure_ascii=False)))
 
-    def page(self, before=None, limit=30, server=None, query=None, status=None, since=None):
+    def page(self, before=None, limit=30, server=None, query=None, status=None, since=None, reconcile=None):
         if not self.path.exists():
             return {'runs': [], 'before': None}
         limit = max(1, min(int(limit), 200))
@@ -57,15 +57,19 @@ class RunLog:
             for sequence, updated, details in cursor:
                 entry = json.loads(details)
                 entry['updatedAt'] = updated
+                if reconcile:
+                    reconcile(entry)
+                entry['status'] = outcome(entry)
                 target = entry.get('target') or {}
                 server_text = ' '.join(str(target.get(key) or '') for key in ('name', 'host', 'port')).casefold()
                 if server and server not in server_text:
                     continue
-                if query and query not in details.casefold():
+                task_text = ' '.join(str(entry.get(key) or '') for key in ('name', 'user')).casefold()
+                if query and query not in task_text:
                     continue
                 if since is not None and int(entry.get('startedAt') or 0) < since:
                     continue
-                if status and outcome(entry) != status:
+                if status and entry['status'] != status:
                     continue
                 matches.append((sequence, entry))
                 if len(matches) > limit:

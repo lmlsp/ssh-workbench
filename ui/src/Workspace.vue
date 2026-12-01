@@ -138,7 +138,7 @@ onBeforeUnmount(()=>{
           <p v-if="!connections.length" class="aura-empty">添加 SSH 连接后，可以在这里打开终端。</p>
         </div>
         <Files :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
-        <Monitor v-if="leftView==='monitor'&&connectionsOpen" :state="state" :controls="controls" :visible="connectionsOpen" />
+        <Monitor v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />
       </SplitterPanel>
       <SplitterPanel :size="55" :minSize="32" class="aura-terminals">
         <div class="aura-terminal-toolbar">
