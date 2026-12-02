@@ -8,6 +8,7 @@ const workspace = new TerminalWorkspace();
 const workspaceListeners = new Set();
 let lastWorkspaceState;
 let confirmTransferClose;
+let requestTerminalRename;
 const pinnedStorage='ssh-workbench.pinned.v1';
 let pinnedItems=[];
 try{
@@ -83,7 +84,7 @@ function workspaceState() {
     terminalCount:workspace.panels.size,
     openCount:[...workspace.panels.values()].filter(panel=>!panel.meta.closed).length,
     splitLayout:workspace.tiled?workspace.splitLayout.preset:'single',
-    terminalName:terminal?.connectionName, user:context?.user, directory:context?.directory,
+    terminalName:terminal?.connectionName, terminalLabel:terminal?.displayName, user:context?.user, directory:context?.directory,
     terminalId:terminal?.meta.id, fileTransfer:terminal?.packet?.fileTransfer,
     monitoring:Boolean(terminal?.packet?.monitoring),
     terminalClosed:Boolean(terminal?.meta.closed),
@@ -91,7 +92,7 @@ function workspaceState() {
     inputNotice:terminal?.packet?.inputNotice||'',
     automation:activePhases.includes(run?.phase)?{id:run.id,name:run.name,phase:run.phase}:null,
     otherTerminals:[...workspace.panels.values()].filter(panel=>panel!==terminal&&!panel.meta.closed)
-      .map(panel=>({id:panel.meta.id,label:`终端 ${panel.ordinal} · ${panel.connectionName} · ${panel.packet?.context?.user||'连接中'}`})),
+      .map(panel=>({id:panel.meta.id,label:`终端 ${panel.ordinal} · ${panel.displayName} · ${panel.packet?.context?.user||'连接中'}`})),
     filesReady:Boolean(terminal?.packet?.ready&&!terminal.meta.closed
       &&!activePhases.includes(terminal.packet.run?.phase)&&!terminal.packet.fileTransfer),
     terminalStatus:terminal?(terminal.meta.closed?'已断开':!context?'正在连接':terminal.packet.ready?'就绪':'终端忙碌'):'',
@@ -166,7 +167,7 @@ function renderSidebar() {
   $('#sidebar-title').textContent=server?.name || active?.connectionName || '当前服务器';
   $('#sidebar-endpoint').textContent=server?endpoint(server):active?'已保存的连接已移除':'选择一个 SSH 连接';
   const user=active?.packet?.context?.user;
-  message('#sidebar-target',active ? `终端 ${active.ordinal}${active.meta.closed?' · 已断开':user?' · '+user:''}` : '');
+  message('#sidebar-target',active ? `终端 ${active.ordinal}${workspace.names.has(active.meta.id)?' · '+active.displayName:''}${active.meta.closed?' · 已断开':user?' · '+user:''}` : '');
   $$('[data-side]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.side===state.side)));
   publishWorkspaceState();
   const root=$('#sidebar-items');
@@ -949,6 +950,9 @@ window.workbenchControls=Object.freeze({
     show('terminal');workspace.focus(panel.meta.id,true);return true;
   },
   request:api,
+  onRenameTerminal(handler){requestTerminalRename=handler;},
+  renameTerminal(id,name){workspace.rename(id,name);},
+  requestRenameTerminal(){if(workspace.selected)workspace.requestRename(workspace.selected);},
   filterItems, togglePinned,
   focusTerminal(id){workspace.focus(id,true);},
   async leaveAutomation(terminalId,runId){

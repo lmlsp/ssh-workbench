@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watchEffect } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import Button from 'primevue/button';
 import Tag from 'primevue/tag';
 import Splitter from 'primevue/splitter';
@@ -10,6 +10,7 @@ import Tab from 'primevue/tab';
 import Select from 'primevue/select';
 import InputText from 'primevue/inputtext';
 import Popover from 'primevue/popover';
+import Dialog from 'primevue/dialog';
 import Files from './Files.vue';
 import Monitor from './Monitor.vue';
 import { appearance, customReadable, resetAppearance, terminalColors, terminalDecoration, terminals, workspaces } from './appearance.js';
@@ -32,11 +33,31 @@ function pickSplit(value) {
   splitMenu.value.hide();
   props.controls.setSplitLayout(value);
 }
-const leftView=ref('servers');
+const layoutStorage='ssh-workbench.layout.v1';
+let savedLayout={};
+try {
+  const stored=JSON.parse(localStorage.getItem(layoutStorage));
+  if(stored&&typeof stored==='object'&&!Array.isArray(stored))savedLayout=stored;
+}catch{}
+const leftView=ref(['servers','files','monitor'].includes(savedLayout.leftView)?savedLayout.leftView:'servers');
+const minimumSizes=[17,32,17], defaultSizes=[22,55,23];
+const validSizes=Array.isArray(savedLayout.sizes)&&savedLayout.sizes.length===3
+  &&savedLayout.sizes.every((value,index)=>Number.isFinite(value)&&value>=minimumSizes[index])
+  &&Math.abs(savedLayout.sizes.reduce((sum,value)=>sum+value,0)-100)<.1;
+const panelSizes=ref(validSizes?[...savedLayout.sizes]:[...defaultSizes]);
+const savedSide=['commands','flows','history'].includes(savedLayout.side)?savedLayout.side:'flows';
+const renameTarget=ref(null), terminalName=ref(''), renameError=ref(''), renameInput=ref(null);
+const aboutOpen=ref(false), about=ref(null), aboutError=ref(''), aboutLoading=ref(false);
+const startedAt=computed(()=>{
+  if(!Number.isFinite(about.value?.startedAt))return '未知';
+  return new Date(about.value.startedAt).toLocaleString();
+});
+const visitAddress=location.origin;
+
 const narrowViewport=matchMedia('(max-width:820px)');
 const narrow=ref(narrowViewport.matches);
-const connectionsOpen=ref(!narrow.value);
-const operationsOpen=ref(true);
+const connectionsOpen=ref(typeof savedLayout.connectionsOpen==='boolean'?savedLayout.connectionsOpen:!narrow.value);
+const operationsOpen=ref(typeof savedLayout.operationsOpen==='boolean'?savedLayout.operationsOpen:true);
 const operationsVisible=computed(()=>narrow.value?Boolean(state.value?.sidebarOpen):operationsOpen.value);
 const terminalDock=ref(null), tabsDock=ref(null), operationsDock=ref(null);
 const serverSearch=ref('');
@@ -50,6 +71,60 @@ const connections=computed(()=>{
 function connectionPinned(connection){return Boolean(state.value?.pinnedItems?.includes('servers/'+connection.server));}
 const operationTab={root:{'aria-controls':'sidebar-content'}};
 let unsubscribe;
+
+function savePanelSizes({sizes}) {
+  if(narrow.value||!Array.isArray(sizes)||sizes.length!==3||!sizes.every(Number.isFinite))return;
+  const visible=[connectionsOpen.value,true,operationsOpen.value];
+  const available=100-panelSizes.value.reduce((sum,value,index)=>sum+(visible[index]?0:value),0);
+  const sum=sizes.reduce((total,value,index)=>total+(visible[index]?value:0),0);
+  if(sum<=0)return;
+  const minimum=minimumSizes.reduce((total,value,index)=>total+(visible[index]?value:0),0);
+  const surplus=sizes.map((value,index)=>visible[index]?Math.max(0,value/sum*available-minimumSizes[index]):0);
+  const totalSurplus=surplus.reduce((total,value)=>total+value,0);
+  if(totalSurplus<=0)return;
+  panelSizes.value=panelSizes.value.map((value,index)=>visible[index]
+    ?minimumSizes[index]+surplus[index]/totalSurplus*(available-minimum):value);
+}
+function resetPanelLayout() {
+  panelSizes.value=[...defaultSizes];
+  leftView.value='servers';
+  connectionsOpen.value=!narrow.value;
+  operationsOpen.value=true;
+  props.controls.showSide('flows');
+}
+watch([leftView,connectionsOpen,operationsOpen,panelSizes,()=>state.value?.side],()=>{
+  try{
+    localStorage.setItem(layoutStorage,JSON.stringify({
+      leftView:leftView.value,connectionsOpen:connectionsOpen.value,operationsOpen:operationsOpen.value,
+      sizes:panelSizes.value,side:state.value?.side||savedSide,
+    }));
+  }catch{}
+});
+async function editTerminalName(target) {
+  renameError.value='';
+  terminalName.value=target.name;
+  renameTarget.value=target;
+  await nextTick();
+  renameInput.value?.$el?.focus();
+  renameInput.value?.$el?.select();
+}
+function saveTerminalName() {
+  try {
+    props.controls.renameTerminal(renameTarget.value.id,terminalName.value);
+    renameTarget.value=null;
+  }catch(error){renameError.value=error.message;}
+}
+async function openAbout() {
+  aboutOpen.value=true;
+  aboutError.value='';
+  aboutLoading.value=true;
+  try{about.value=await props.controls.request('about');}
+  catch(error){about.value=null;aboutError.value=error.message;}
+  finally{aboutLoading.value=false;}
+}
+watch(()=>state.value?.loggedIn,loggedIn=>{
+  if(!loggedIn){renameTarget.value=null;aboutOpen.value=false;about.value=null;}
+});
 
 function updateViewport(event) {
   narrow.value=event.matches;
@@ -79,10 +154,13 @@ onMounted(()=>{
   operationsDock.value.append(props.operations);
   narrowViewport.addEventListener('change',updateViewport);
   unsubscribe=props.controls.subscribe(value=>{state.value=value;});
+  props.controls.showSide(savedSide);
+  props.controls.onRenameTerminal(editTerminalName);
 });
 onBeforeUnmount(()=>{
   narrowViewport.removeEventListener('change',updateViewport);
   unsubscribe?.();
+  props.controls.onRenameTerminal(null);
 });
 </script>
 
@@ -90,6 +168,7 @@ onBeforeUnmount(()=>{
   <Teleport to="#aura-tools">
     <div class="aura-tools">
       <Button label="外观" size="small" severity="secondary" outlined aria-haspopup="dialog" @click="settings.toggle($event)" />
+      <Button v-if="state?.loggedIn" label="关于" size="small" severity="secondary" text aria-haspopup="dialog" @click="openAbout" />
       <Button v-if="state?.loggedIn" label="退出登录" size="small" severity="secondary" text @click="controls.logout?.()" />
     </div>
   </Teleport>
@@ -114,7 +193,35 @@ onBeforeUnmount(()=>{
       <Button label="恢复默认" severity="secondary" size="small" text @click="resetAppearance" />
       <Button label="完成" size="small" @click="settings.hide()" />
     </div>
+    <div class="aura-settings-actions">
+      <Button label="重置面板布局" severity="secondary" size="small" text @click="resetPanelLayout" />
+    </div>
   </Popover>
+
+  <Dialog :visible="Boolean(renameTarget)" modal header="重命名终端" :style="{width:'min(360px,92vw)'}"
+          @update:visible="visible=>{if(!visible)renameTarget=null;}">
+    <form id="terminal-name-form" class="terminal-name-form" @submit.prevent="saveTerminalName">
+      <label for="terminal-name">终端名称</label>
+      <InputText ref="renameInput" id="terminal-name" v-model="terminalName" :placeholder="renameTarget?.label" maxlength="60" autocomplete="off" />
+      <small>留空可恢复服务器名称。</small>
+      <p v-if="renameError" class="error" role="alert">{{ renameError }}</p>
+    </form>
+    <template #footer>
+      <Button label="取消" severity="secondary" text @click="renameTarget=null" />
+      <Button label="保存" type="submit" form="terminal-name-form" />
+    </template>
+  </Dialog>
+  <Dialog v-model:visible="aboutOpen" modal header="关于运维工作台" :style="{width:'min(480px,92vw)'}">
+    <p v-if="aboutLoading" role="status">正在读取运行信息…</p>
+    <p v-else-if="aboutError" class="error" role="alert">{{ aboutError }}</p>
+    <dl v-else-if="about" class="workbench-about">
+      <dt>启动版本</dt><dd><code>{{ about.revision||'未提供版本信息' }}</code><small v-if="about.modified">启动时含本地修改</small></dd>
+      <dt>启动时间</dt><dd>{{ startedAt }}</dd>
+      <dt>运行用户</dt><dd>{{ about.user||'未知' }}</dd>
+      <dt>访问地址</dt><dd>{{ visitAddress }}</dd>
+    </dl>
+    <template #footer><Button label="关闭" severity="secondary" @click="aboutOpen=false" /></template>
+  </Dialog>
 
   <div class="aura-dock">
     <Button v-show="!connectionsOpen" id="expand-connections" class="aura-edge-toggle aura-edge-left"
@@ -122,8 +229,8 @@ onBeforeUnmount(()=>{
             aria-controls="aura-connections" aria-expanded="false" @click="toggleConnections">
       <span aria-hidden="true">›</span>
     </Button>
-    <Splitter class="aura-splitter" :class="{'hide-connections':!connectionsOpen,'hide-operations':!operationsVisible}" :gutterSize="7">
-      <SplitterPanel id="aura-connections" :size="22" :minSize="17" class="aura-connections">
+    <Splitter class="aura-splitter" :class="{'hide-connections':!connectionsOpen,'hide-operations':!operationsVisible}" :gutterSize="7" @resizeend="savePanelSizes">
+      <SplitterPanel id="aura-connections" :size="panelSizes[0]" :minSize="17" class="aura-connections">
         <div class="aura-pane-title">
           <Button id="collapse-connections" class="aura-collapse-toggle" size="small" severity="secondary" text
                   aria-label="收起左侧面板" title="收起左侧面板" aria-controls="aura-connections"
@@ -158,9 +265,11 @@ onBeforeUnmount(()=>{
         <Files :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
         <Monitor v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />
       </SplitterPanel>
-      <SplitterPanel :size="55" :minSize="32" class="aura-terminals">
+      <SplitterPanel :size="panelSizes[1]" :minSize="32" class="aura-terminals">
         <div class="aura-terminal-toolbar">
           <div ref="tabsDock" class="aura-terminal-tabs"></div>
+          <Button label="重命名" size="small" severity="secondary" text :disabled="!state?.terminalId"
+                  @click="controls.requestRenameTerminal()" />
           <Button label="分屏" size="small" severity="secondary" text aria-haspopup="dialog"
                   :disabled="!state||state.terminalCount<2" @click="splitMenu.toggle($event)">
             <span class="split-control-icon" aria-hidden="true"></span><span>分屏</span>
@@ -174,7 +283,7 @@ onBeforeUnmount(()=>{
         </div>
         <div class="aura-terminal-body" ref="terminalDock"></div>
       </SplitterPanel>
-      <SplitterPanel :size="23" :minSize="17" class="aura-operations">
+      <SplitterPanel :size="panelSizes[2]" :minSize="17" class="aura-operations">
         <div ref="operationsDock" class="aura-operation-body"></div>
       </SplitterPanel>
     </Splitter>
@@ -202,7 +311,7 @@ onBeforeUnmount(()=>{
   <div id="aura-transfers"></div>
   <footer class="aura-status" aria-label="当前终端状态">
     <Tag severity="secondary" :value="(state?.openCount||0)+' 个终端'" />
-    <span v-if="state?.terminalName">{{ state.terminalName }}</span>
+    <span v-if="state?.terminalLabel" :title="state.terminalName">{{ state.terminalLabel }}</span>
     <span v-if="state?.user">{{ state.user }}</span>
     <code v-if="state?.directory" :title="state.directory">{{ state.directory }}</code>
     <span v-if="state?.terminalStatus" class="aura-terminal-status">{{ state.terminalStatus }}</span>

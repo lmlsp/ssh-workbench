@@ -8,6 +8,8 @@ from ipaddress import IPv4Address, IPv4Network
 import json
 import logging
 import os
+import pwd
+import subprocess
 import re
 import secrets
 import sqlite3
@@ -37,6 +39,34 @@ def public_origin(value):
     if parsed.port == (443 if parsed.scheme == 'https' else 80):
         authority = authority.rpartition(':')[0]
     return f'{parsed.scheme}://{authority}'
+
+
+def source_version(root):
+    revision = None
+    modified = False
+    if (root / '.git').exists():
+        try:
+            result = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'],
+                                    text=True, capture_output=True, check=True, timeout=2)
+            revision = result.stdout.strip()
+            changes = subprocess.run(['git', '-C', str(root), 'status', '--porcelain', '--untracked-files=no'],
+                                     text=True, capture_output=True, check=True, timeout=2)
+            modified = bool(changes.stdout)
+        except (OSError, subprocess.SubprocessError):
+            revision = None
+    elif root.parent.name == 'releases':
+        revision = root.name
+    else:
+        try:
+            revision = (root / 'revision.txt').read_text().strip()
+        except OSError:
+            pass
+    if not revision or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', revision):
+        revision = None
+    return {'revision':revision, 'modified':modified}
+
+
+RUNTIME_INFO = {}
 
 
 BIND_ADDRESS = os.environ.get('WORKBENCH_BIND_ADDRESS', '127.0.0.1')
@@ -396,6 +426,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not post and path == '/api/state':
                 self.respond(200, STORE.current())
+            elif not post and path == '/api/about':
+                self.respond(200, RUNTIME_INFO, head=head)
             elif not head and path == '/api/monitor':
                 query = parse_qs(parsed.query)
                 progressive = post or query.get('progressive') == ['1']
@@ -566,6 +598,8 @@ def main():
         tls, networks = listener_options(BIND_ADDRESS, TLS_CERT, TLS_KEY, ALLOWED_NETWORKS, ALLOW_HTTP)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
+    RUNTIME_INFO.update(source_version(ROOT), startedAt=int(time.time()*1000),
+                        user=pwd.getpwuid(os.geteuid()).pw_name)
     server = WorkbenchServer((BIND_ADDRESS, PORT), Handler, tls, networks)
     print(f'SSH Workbench is listening at {ORIGIN}/', flush=True)
     with server:

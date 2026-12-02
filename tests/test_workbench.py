@@ -761,3 +761,20 @@ class JumpDeletionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'仍依赖'):
                 self.store.deletion('connections',root['id'],preview['fingerprint'])
             self.assertEqual(len(self.store.current()['connections']),2)
+
+
+class RuntimeVersionTests(unittest.TestCase):
+    def test_packaged_release_reads_hash_from_release_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)/'releases'/('a'*40)
+            root.mkdir(parents=True)
+            self.assertEqual(workbench.source_version(root),{'revision':'a'*40,'modified':False})
+
+    def test_source_archive_requires_valid_revision_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            self.assertIsNone(workbench.source_version(root)['revision'])
+            (root/'revision.txt').write_text('unversioned build')
+            self.assertIsNone(workbench.source_version(root)['revision'])
+            (root/'revision.txt').write_text('b'*40+'\n')
+            self.assertEqual(workbench.source_version(root)['revision'],'b'*40)

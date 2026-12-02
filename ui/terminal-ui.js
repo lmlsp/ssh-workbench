@@ -35,6 +35,18 @@ class TerminalPanel {
   get path() { return `terminal/${this.meta.id}`; }
   get connectionId() { return this.packet?.endpoint?.id || this.meta.connection; }
   get connectionName() { return byId('connections',this.connectionId)?.name || this.packet?.endpoint?.name || this.meta.connectionName; }
+  get displayName() { return this.workspace.names.get(this.meta.id)||this.connectionName; }
+
+  renderTitle() {
+    const packet=this.packet, context=packet?.context;
+    $('.term-name',this.node).textContent=activePhases.includes(packet?.run?.phase)&&packet.run.connection===this.connectionId
+      ? packet.run.name:this.displayName;
+    const label=$('.term-context',this.node);
+    const target=this.workspace.names.has(this.meta.id)?this.connectionName+' · ':'';
+    label.textContent=target+(this.meta.closed?'SSH 已断开':context
+      ? `${context.user} · ${context.directory}`:'正在连接。请在终端处理 SSH 提示。');
+    label.title=label.textContent;
+  }
 
   open() {
     if (this.terminal) return;
@@ -175,12 +187,7 @@ class TerminalPanel {
     this.meta.closed = packet.closed;
     const context = packet.context;
     const changedConnection = oldConnection !== this.connectionId;
-    $('.term-name',this.node).textContent = activePhases.includes(packet.run?.phase) && packet.run.connection===this.connectionId
-      ? packet.run.name : this.connectionName;
-    const contextLabel=$('.term-context',this.node);
-    contextLabel.textContent = packet.closed ? 'SSH 已断开' : context
-      ? `${context.user} · ${context.directory}` : '正在连接。请在终端处理 SSH 提示。';
-    contextLabel.title=contextLabel.textContent;
+    this.renderTitle();
     const inputNotice = $('.terminal-input-notice',this.node);
     inputNotice.textContent = packet.inputNotice || '';
     inputNotice.hidden = !packet.inputNotice;
@@ -237,6 +244,7 @@ class TerminalWorkspace {
     this.visible = false;
     this.splitLayout=new TerminalLayout(this);
     this.ordinals = new Map();
+    this.names = new Map();
     this.refreshSequence = 0;
     this.lastAppliedRefresh = 0;
     try {
@@ -244,6 +252,10 @@ class TerminalWorkspace {
       this.selected = saved?.selected || saved?.slots?.[saved.focused] || null;
       this.tiled = saved?.mode !== 'single';
       this.splitLayout.restore(saved);
+      if(saved?.names&&typeof saved.names==='object') {
+        this.names=new Map(Object.entries(saved.names).filter(([,name])=>
+          typeof name==='string'&&name.trim()&&name.length<=60&&!/[\u0000-\u001f\u007f]/.test(name)));
+      }
       if(saved?.ordinals) this.ordinals=new Map(Object.entries(saved.ordinals).filter(([,number])=>Number.isSafeInteger(number)&&number>0));
       this.dismissed = new Set(Array.isArray(saved?.dismissed) ? saved.dismissed : []);
     } catch (_) { this.dismissed = new Set(); }
@@ -259,6 +271,7 @@ class TerminalWorkspace {
     for (const [id,panel] of this.panels) if (!ids.has(id)||this.dismissed.has(id)) { panel.dispose(); this.panels.delete(id); }
     this.dismissed=new Set([...this.dismissed].filter(id=>ids.has(id)));
     for(const id of this.ordinals.keys())if(!ids.has(id)||this.dismissed.has(id))this.ordinals.delete(id);
+    for(const id of this.names.keys())if(!ids.has(id)||this.dismissed.has(id))this.names.delete(id);
     const occupied=new Set(this.ordinals.values());
     let available=1;
     for (const entry of entries) {
@@ -347,6 +360,24 @@ class TerminalWorkspace {
     } catch(error) { actionNotice(error.message); }
   }
 
+  requestRename(id) {
+    const panel=this.panels.get(id);
+    if(panel)requestTerminalRename?.({id,label:panel.connectionName,name:this.names.get(id)||''});
+  }
+
+  rename(id,name) {
+    const panel=this.panels.get(id);
+    if(!panel)throw new Error('这个终端已经关闭。');
+    name=name.trim();
+    if(name.length>60||/[\u0000-\u001f\u007f]/.test(name))throw new Error('终端名称最多 60 个字符，请使用单行文字。');
+    if(name)this.names.set(id,name);
+    else this.names.delete(id);
+    panel.renderTitle();
+    this.drawTabs();
+    renderSidebar();
+    this.persist();
+  }
+
   drawTabs() {
     const root=$('#terminal-tabs');
     root.hidden=this.panels.size===0;
@@ -357,6 +388,10 @@ class TerminalWorkspace {
         const label=button('',()=>this.focus(id,true));
         label.className='terminal-tab-label';
         label.draggable=true;
+        label.ondblclick=()=>this.requestRename(id);
+        label.onkeydown=event=>{
+          if(event.key==='F2'){event.preventDefault();this.requestRename(id);}
+        };
         label.ondragstart=event=>this.splitLayout.startDrag(event,id);
         label.ondragend=()=>this.splitLayout.endDrag();
         const number=document.createElement('span'), name=document.createElement('span');
@@ -370,9 +405,9 @@ class TerminalWorkspace {
         panel.tab=tab; panel.tabLabel=label; panel.tabName=name;
         root.append(tab);
       }
-      const title=panel.connectionName;
+      const title=panel.displayName;
       if (panel.tabName.textContent!==title)panel.tabName.textContent=title;
-      panel.tabLabel.title=title;
+      panel.tabLabel.title=[title,panel.connectionName!==title?panel.connectionName:'','双击或按 F2 重命名'].filter(Boolean).join(' · ');
       panel.tabLabel.setAttribute('aria-label',`终端 ${panel.ordinal} · ${title}`);
       panel.tabLabel.setAttribute('aria-pressed',String(this.active()===panel));
       panel.tabLabel.classList.toggle('offline',panel.meta.closed);
@@ -446,6 +481,6 @@ class TerminalWorkspace {
     const {preset,tree}=this.splitLayout;
     sessionStorage.setItem('terminalLayout',JSON.stringify({selected:this.selected,mode:this.tiled?'split':'single',
       preset,tree:preset==='custom'?tree:undefined,
-      dismissed:[...this.dismissed],ordinals:Object.fromEntries(this.ordinals)}));
+      dismissed:[...this.dismissed],ordinals:Object.fromEntries(this.ordinals),names:Object.fromEntries(this.names)}));
   }
 }

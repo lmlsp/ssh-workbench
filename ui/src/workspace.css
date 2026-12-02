@@ -339,3 +339,11 @@
 .monitor-collect-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:7px 0; }
 .monitor-collect-actions .p-button { padding:4px 7px; min-height:30px; font-size:13px; }
 .monitor-collect-actions small { color:var(--muted); font-size:12px; }
+
+.terminal-name-form { display:grid; gap:8px; }
+.terminal-name-form small { color:var(--muted); font-size:12px; }
+.workbench-about { display:grid; grid-template-columns:auto minmax(0,1fr); gap:14px 18px; margin:6px 0; font-size:13px; }
+.workbench-about dt { color:var(--muted); }
+.workbench-about dd { margin:0; overflow-wrap:anywhere; }
+.workbench-about code { font-size:12px; }
+.workbench-about small { display:block; margin-top:5px; color:var(--attention-ink); }
