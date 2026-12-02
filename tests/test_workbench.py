@@ -185,6 +185,53 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in state['connections'] if row.get('kind') == 'nested'], [endpoint['id']])
         self.assertEqual({row['connection'] for row in state['commands']}, {endpoint['id']})
 
+    def test_nested_reconnect_restores_unsaved_intermediate_hops_and_users(self):
+        root = self.connection('Jump', 'jump.example')
+        first = pack(['one.example', '2222', 'operator']).decode()
+        second = pack(['two.example', '2223', 'deploy']).decode()
+        endpoint = routed_endpoint(root, first+'.'+second, {'':'appuser',first:'operator'})
+        self.store.save('commands', {'name':'Inspect', 'connection':endpoint['id'], 'user':'deploy',
+                                    'directory':'/srv', 'script':'pwd'}, nested=endpoint)
+        self.store.save('commands', {'name':'Switch', 'connection':root['id'], 'user':'operator',
+                                    'directory':'/srv', 'script':'su - appuser', 'password':'switch-value'})
+        connection, _, path = self.store.connection_path(endpoint['id'])
+        self.assertEqual(connection['id'],root['id'])
+        self.assertEqual([hop['host'] for hop in path],['one.example','two.example'])
+        self.assertEqual(path[0]['sourceUser'],'appuser')
+        self.assertEqual(path[0]['switchPassword'],'switch-value')
+        self.assertEqual(path[-1]['id'],endpoint['id'])
+        self.assertNotIn('switch-value',str(self.store.current()['connections']))
+
+    def test_legacy_nested_reconnect_and_deleted_root(self):
+        root = self.connection('Jump', 'jump.example')
+        endpoint = routed_endpoint(root,pack(['target.example','22','operator']).decode())
+        endpoint.pop('jump')
+        self.store.save('commands', {'name':'Inspect', 'connection':endpoint['id'], 'user':'operator',
+                                    'directory':'/srv', 'script':'pwd'}, nested=endpoint)
+        connection, _, path = self.store.connection_path(endpoint['id'])
+        self.assertEqual(connection['id'],root['id'])
+        self.assertEqual(path[0]['id'],endpoint['id'])
+        raw=self.store.read()
+        raw['connections']=[item for item in raw['connections'] if item['id']!=root['id']]
+        self.store.write(raw)
+        with self.assertRaisesRegex(ValueError,'完整跳转路径'):
+            self.store.connection_path(endpoint['id'])
+
+    def test_saved_root_changes_invalidate_nested_path_and_names_survive_learning(self):
+        root = self.connection('Jump', 'jump.example')
+        route=pack(['target.example','22','operator']).decode()
+        endpoint=routed_endpoint(root,route)
+        self.store.save('commands', {'name':'Inspect','connection':endpoint['id'],'user':'operator',
+                                    'directory':'/srv','script':'pwd'},nested=endpoint)
+        self.store.save('connections',{'id':endpoint['id'],'name':'My target'})
+        updated=routed_endpoint(root,route,{'':'appuser'})
+        self.store.remember_route(updated)
+        self.assertEqual(self.store.login_connection(endpoint['id'])[0]['name'],'My target')
+        self.assertEqual(self.store.connection_path(endpoint['id'])[2][0]['sourceUser'],'appuser')
+        self.store.save('connections',{**root,'host':'changed.example'})
+        with self.assertRaisesRegex(ValueError,'跳板机连接已删除或修改'):
+            self.store.connection_path(endpoint['id'])
+
     def test_builtin_local_connection_is_opt_in_and_supports_persistent_commands(self):
         identifier = catalog.LOCAL_CONNECTION_ID
         with patch.object(catalog, 'LOCAL_TERMINAL_ENABLED', False):
@@ -650,3 +697,30 @@ class HardeningAndPersistenceTests(unittest.TestCase):
             worker.join(timeout=2)
             self.assertFalse(worker.is_alive())
             self.assertEqual(result['data']['packets'], [{'id': 'watched', 'revision': 2}])
+
+
+class ReconnectStateTests(unittest.TestCase):
+    def test_failed_hop_stops_replay_without_sending_next_command(self):
+        terminal=Terminal.__new__(Terminal)
+        terminal.jump_path=[{'id':'target','parent':'root','sourceUser':'operator'}]
+        terminal.jump_attempt='ssh'
+        terminal.endpoint={'id':'root'}
+        terminal.changed=Mock()
+        terminal.write=Mock()
+        terminal.advance_connection()
+        self.assertEqual(terminal.jump_path,[])
+        self.assertIn('跳转未完成',terminal.connection_notice)
+        terminal.write.assert_not_called()
+
+    def test_control_c_cancels_pending_hops(self):
+        terminal=Terminal.__new__(Terminal)
+        terminal.condition=threading.RLock()
+        terminal.jump_path=[{'id':'target'}]
+        terminal.run=None
+        terminal.ready=False
+        terminal.waiting_for_input=''
+        terminal.changed=Mock()
+        terminal.write=Mock()
+        terminal.input('\x03')
+        self.assertEqual(terminal.jump_path,[])
+        terminal.write.assert_called_once_with(b'\x03')

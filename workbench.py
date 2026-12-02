@@ -125,16 +125,14 @@ def recent_runs(before, **filters):
 
 def open_terminal(data):
     with TERM_LOCK:
-        connection, password = STORE.login_connection(data.get('connection'))
-        if connection.get('kind') == 'nested':
-            raise ValueError('请从原终端内执行 SSH 进入这台服务器')
+        connection, password, jump_path = STORE.connection_path(data.get('connection'))
         if sum(not t.closed for t in TERMS.values()) >= MAX_TERMINALS:
             raise ValueError(f'终端已达到 {MAX_TERMINALS} 个，请关掉不用的连接')
         remaining = [t for t in TERMS.values() if t.closed]
         for old in remaining[:-12]:
             TERMS.pop(old.id, None)
         term = Terminal(connection, on_event=terminal_changed, login_password=password, ssh_password=STORE.ssh_password,
-                        on_run=record_run)
+                        on_run=record_run, jump_path=jump_path, on_endpoint=STORE.remember_route)
         TERMS[term.id] = term
         return {'id': term.id}
 

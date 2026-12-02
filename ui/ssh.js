@@ -209,7 +209,7 @@ function renderLibrary() {
 }
 
 function renderLists() {
-  const options=state.model.connections.filter(connection=>!connection.kind).map(connectionOption), selector=$('#library-server');
+  const options=state.model.connections.filter(connection=>connection.kind!=='local').map(connectionOption), selector=$('#library-server');
   const local=state.model.connections.find(item=>item.kind==='local');
   const openLocal=$('#open-local-terminal');
   openLocal.hidden=!local;
@@ -237,11 +237,9 @@ function renderLists() {
       const item=byId('connections',id);
       const detail=[item.name!==server.name?item.name:'',item.passwordSet?'已保存密码':''].filter(Boolean).join(' · ');
       const actions=[];
-      if(server.kind!=='nested'){
-        const connectButton=button(server.kind==='local'?'打开终端':'连接',()=>connect(item.id));
-        connectButton.className='primary';
-        actions.push(connectButton);
-      }
+      const connectButton=button(server.kind==='local'?'打开终端':'连接',()=>connect(item.id));
+      connectButton.className='primary';
+      actions.push(connectButton);
       if(server.kind!=='local')actions.push(button('编辑',()=>openEditor('connections',item)),deleteButton('删除','connections',item.id));
       list.append(row(item.user,detail,actions));
     }

@@ -43,8 +43,8 @@ const serverSearch=ref('');
 const connections=computed(()=>{
   const pinned=state.value?.pinnedItems||[];
   const term=serverSearch.value.trim().toLocaleLowerCase();
-  return (state.value?.connections||[]).filter(connection=>connection.kind!=='nested'
-    &&[connection.name,connection.host,connection.user].join(' ').toLocaleLowerCase().includes(term))
+  return (state.value?.connections||[]).filter(connection=>
+    [connection.name,connection.host,connection.user,connection.via].join(' ').toLocaleLowerCase().includes(term))
     .sort((a,b)=>Number(pinned.includes('servers/'+b.server))-Number(pinned.includes('servers/'+a.server)));
 });
 function connectionPinned(connection){return Boolean(state.value?.pinnedItems?.includes('servers/'+connection.server));}
@@ -70,7 +70,7 @@ async function toggleOperations() {
 function address(connection){
   if(connection.kind==='local')return '工作台所在主机';
   const host=connection.host.includes(':')?'['+connection.host+']':connection.host;
-  return host+':'+connection.port;
+  return host+':'+connection.port+(connection.via?' · 经 '+connection.via:'');
 }
 watchEffect(()=>props.controls.setTerminalAppearance(terminalColors.value,terminalDecoration.value));
 onMounted(()=>{

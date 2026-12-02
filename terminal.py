@@ -4,8 +4,6 @@ import base64
 from collections import deque
 import errno
 import fcntl
-from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import pwd
@@ -21,7 +19,7 @@ import threading
 import time
 
 from settings import DATA, ROOT, LOCAL_TERMINAL_ENABLED
-from catalog import USER, normalize_host, valid_host
+from catalog import USER, normalize_host, valid_host, root_route_key, hop_key
 from ssh_login import PasswordTicket
 from file_transfer import FileTransfer, TRANSFER_MODES
 
@@ -49,10 +47,12 @@ def pack(fields):
     return base64.b64encode(('\0'.join(fields) + '\0').encode())
 
 
-def routed_endpoint(root, route):
+def routed_endpoint(root, route, source_users=None):
     if not route:
         return root
-    parent = sha256(json.dumps([root['id'], normalize_host(root['host']), root['port'], root['user']]).encode()).hexdigest()
+    parent = root_route_key(root)
+    root_key = parent
+    hops, prefix, source_user = [], [], root['user']
     via = [root['name']]
     for hop in route.split('.'):
         host, port, user, end = base64.b64decode(hop, validate=True).decode().split('\0')
@@ -60,16 +60,20 @@ def routed_endpoint(root, route):
         if end or not valid_host(host) or not 1 <= port <= 65535 or not USER.fullmatch(user):
             raise ValueError('Invalid SSH endpoint')
         host = normalize_host(host)
-        identifier = sha256(json.dumps([parent, host, port, user]).encode()).hexdigest()
+        identifier = hop_key(parent, host, port, user)
+        source_user = (source_users or {}).get('.'.join(prefix), source_user)
+        hops.append({'host':host, 'port':port, 'user':user, 'sourceUser':source_user})
+        prefix.append(hop)
         endpoint = {'id': identifier, 'kind': 'nested', 'name': host[:60], 'host': host, 'port': port,
-                    'user': user, 'route': parent, 'via': ' → '.join(via)}
-        parent = identifier
+                    'user': user, 'route': parent, 'via': ' → '.join(via),
+                    'jump':{'root':root['id'], 'rootKey':root_key, 'hops':list(hops)}}
+        parent, source_user = identifier, user
         via.append(host)
     return endpoint
 
 
 class Terminal:
-    def __init__(self, connection, on_close=None, on_event=None, login_password=None, ssh_password=None, on_run=None):
+    def __init__(self, connection, on_close=None, on_event=None, login_password=None, ssh_password=None, on_run=None, jump_path=None, on_endpoint=None):
         local = connection.get('kind') == 'local'
         if local and not LOCAL_TERMINAL_ENABLED:
             raise ValueError('本机终端尚未启用')
@@ -81,6 +85,11 @@ class Terminal:
         self.on_close = on_close
         self.on_event = on_event
         self.on_run = on_run
+        self.on_endpoint = on_endpoint
+        self.route_users = {}
+        self.jump_path = list(jump_path or [])
+        self.jump_attempt = None
+        self.connection_notice = ''
         self.condition = threading.Condition(threading.RLock())
         self.output = deque()
         self.size = 0
@@ -289,6 +298,7 @@ class Terminal:
         finally:
             with self.condition:
                 self.closed = True
+                self.jump_path.clear()
                 self.ready = False
                 self.release_files('终端已断开')
                 self.cancel_wait()
@@ -358,12 +368,14 @@ class Terminal:
         if len(fields) < 2:
             return
         route, event, *values = fields
-        endpoint = routed_endpoint(self.connection, route)
+        endpoint = routed_endpoint(self.connection, route, getattr(self, 'route_users', {}))
         current_run = self.run if self.run and self.run['connection'] == endpoint['id'] else None
         if event == 'N' and len(values) == 5 and endpoint['id'] == self.endpoint['id']:
             self.prepare_ssh(route, current_run, *values)
         elif event == 'U' and len(values) == 1 and endpoint['id'] == self.endpoint['id']:
             password = None
+            if getattr(self, 'jump_attempt', None) == 'switch' and self.jump_path and values[0] == self.jump_path[0]['sourceUser']:
+                password = self.jump_path[0].get('switchPassword')
             if (current_run and current_run['phase'] == 'switching' and not current_run['takeover']
                     and values[0] == current_run['switchingTo']):
                 password = current_run.get('password')
@@ -396,6 +408,11 @@ class Terminal:
             self.waiting_for_input = ''
             self.endpoint = endpoint
             self.context = {'user': values[0], 'directory': values[1]}
+            if getattr(self, 'on_endpoint', None):
+                try:
+                    self.on_endpoint(endpoint)
+                except (OSError, ValueError):
+                    self.connection_notice = '连接已建立，但跳转路径保存失败，请检查工作台数据目录。'
             self.ready = True
             self.changed()
             if current_run and current_run['phase'] == 'stopping':
@@ -414,6 +431,7 @@ class Terminal:
                 self.finish_switch(values[0])
             else:
                 self.advance()
+            self.advance_connection()
         elif event == 'D':
             if current_run and current_run['phase'] == 'stopping' and not current_run['payloadSent']:
                 self.write(b'0\n')
@@ -463,6 +481,10 @@ class Terminal:
                 self.finish_step()
 
     def prepare_ssh(self, route, run, destination, port, account, login, host):
+        if self.context:
+            if not hasattr(self, 'route_users'):
+                self.route_users = {}
+            self.route_users[route] = self.context['user']
         port = int(port)
         if not valid_host(destination) or not valid_host(host.strip('[]')) or not USER.fullmatch(login) or not 1 <= port <= 65535:
             return
@@ -647,8 +669,54 @@ class Terminal:
         self.waiting_for_input = ''
         self.run_changed()
 
+    def advance_connection(self):
+        if not getattr(self, 'jump_path', None):
+            return
+        hop = self.jump_path[0]
+        if self.jump_attempt == 'ssh':
+            if self.endpoint['id'] != hop['id']:
+                self.jump_path.clear()
+                self.connection_notice = '跳转未完成，请检查终端提示后手动继续。'
+                self.changed()
+                return
+            self.jump_path.pop(0)
+            self.jump_attempt = None
+            if not self.jump_path:
+                self.connection_notice = ''
+                self.changed()
+                return
+            hop = self.jump_path[0]
+        elif self.jump_attempt == 'switch':
+            self.jump_attempt = None
+            if self.context['user'] != hop['sourceUser']:
+                self.jump_path.clear()
+                self.connection_notice = '用户切换未完成，请在终端处理后重新连接。'
+                self.changed()
+                return
+        if self.endpoint['id'] != hop['parent']:
+            self.jump_path.clear()
+            self.connection_notice = '终端位置已变化，请重新连接目标服务器。'
+            self.changed()
+            return
+        if self.context['user'] != hop['sourceUser']:
+            self.jump_attempt = 'switch'
+            self.connection_notice = f"正在切换到 {hop['sourceUser']}，请按终端提示输入。"
+            script = 'su - ' + shlex.quote(hop['sourceUser'])
+        else:
+            self.jump_attempt = 'ssh'
+            self.connection_notice = f"正在经跳板机连接 {hop['host']}，请按终端提示完成认证。"
+            host = '[' + hop['host'] + ']' if ':' in hop['host'] else hop['host']
+            script = 'ssh -p ' + str(hop['port']) + ' ' + shlex.quote(hop['user'] + '@' + host)
+        self.ready = False
+        self.changed()
+        self.write((script + '\r').encode())
+
     def input(self, text):
         with self.condition:
+            if '\x03' in text and getattr(self, 'jump_path', None):
+                self.jump_path.clear()
+                self.connection_notice = '已停止自动跳转，可在终端手动操作。'
+                self.changed()
             if getattr(self, 'file_transfer', None):
                 raise ValueError('文件操作占用当前终端，可在传输面板取消')
             phase = self.run['phase'] if self.run else None
@@ -772,7 +840,7 @@ class Terminal:
             return {'id': self.id, 'connection': self.connection['id'], 'endpoint': self.endpoint, 'revision': self.revision,
                     'reset': after < self.floor, 'text': base64.b64encode(content).decode(), 'ready': self.ready,
                     'closed': self.closed, 'context': self.context, 'history': history, 'run': run,
-                    'inputNotice': '' if self.closed else self.waiting_for_input,
+                    'inputNotice': '' if self.closed else self.waiting_for_input or getattr(self, 'connection_notice', ''),
                     'fileTransfer': transfer.id if transfer and transfer.mode in TRANSFER_MODES else None}
 
     def close(self):

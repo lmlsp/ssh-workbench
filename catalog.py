@@ -49,6 +49,15 @@ def valid_host(host):
     return bool(HOST.fullmatch(host))
 
 
+def root_route_key(connection):
+    return sha256(json.dumps([connection['id'], normalize_host(connection['host']),
+                             connection['port'], connection['user']]).encode()).hexdigest()
+
+
+def hop_key(parent, host, port, user):
+    return sha256(json.dumps([parent, normalize_host(host), port, user]).encode()).hexdigest()
+
+
 def server_id(connection):
     if connection.get('kind') == 'local':
         return LOCAL_CONNECTION_ID
@@ -335,8 +344,12 @@ class Store:
     def save(self, collection, data, nested=None):
         with self.lock:
             state = self.read()
-            if nested and not any(row['id'] == nested['id'] for row in state['connections']):
-                state['connections'].append(nested)
+            if nested:
+                existing = next((row for row in state['connections'] if row['id'] == nested['id']), None)
+                if existing is None:
+                    state['connections'].append(nested)
+                elif nested.get('jump'):
+                    existing['jump'] = nested['jump']
             identifier = data.get('id') or uuid4().hex
             if collection == 'connections' and identifier == LOCAL_CONNECTION_ID:
                 raise ValueError('本机终端使用工作台运行用户')
@@ -538,6 +551,73 @@ class Store:
     def password(self, identifier):
         with self.lock:
             return unseal(match(self.read(), 'commands', identifier))
+
+    def remember_route(self, endpoint):
+        if endpoint.get('kind') != 'nested' or not endpoint.get('jump'):
+            return
+        with self.lock:
+            state = self.read()
+            previous = next((row for row in state['connections'] if row['id'] == endpoint['id']), None)
+            if previous and previous.get('jump') != endpoint['jump']:
+                previous['jump'] = endpoint['jump']
+                self.write(state)
+
+    def connection_path(self, identifier):
+        with self.lock:
+            state = self.read()
+            selected = match(state, 'connections', identifier)
+            if selected.get('kind') != 'nested':
+                return public_connection(selected), unseal(selected), []
+            roots = {root_route_key(item):item for item in state['connections'] if item.get('kind') != 'nested'}
+            jump = selected.get('jump')
+            if jump:
+                root = next((item for item in roots.values() if item['id'] == jump.get('root')), None)
+                if not root or root_route_key(root) != jump.get('rootKey'):
+                    raise ValueError('原跳板机连接已删除或修改，请从原路径重新登录目标服务器后保存快捷指令。')
+                hops = jump.get('hops')
+            else:
+                # Older records retain a parent hash. Resolve it using saved roots and hops.
+                tail, node, seen = [], selected, set()
+                while node.get('kind') == 'nested':
+                    if node['id'] in seen or len(seen) >= 16:
+                        raise ValueError('跳转路径无效，请重新保存该连接。')
+                    seen.add(node['id'])
+                    tail.append(node)
+                    parent = node.get('route')
+                    node = roots.get(parent) or next((item for item in state['connections'] if item['id'] == parent), None)
+                    if not node:
+                        raise ValueError('旧记录缺少完整跳转路径，请通过原跳板机登录目标机并保存一条快捷指令。')
+                root = node
+                hops = []
+                source = root
+                for target in reversed(tail):
+                    users = {command['user'] for command in state['commands'] if command['connection'] == source['id']
+                             and ssh_target(command['script']) == (target['host'], target['port'], target['user'])}
+                    source_user = next(iter(users)) if len(users) == 1 else source['user']
+                    hops.append({**{key:target[key] for key in ('host', 'port', 'user')}, 'sourceUser':source_user})
+                    source = target
+            if not isinstance(hops, list) or not 1 <= len(hops) <= 16:
+                raise ValueError('跳转路径无效，请重新保存该连接。')
+            parent = root_route_key(root)
+            source_id, source_user = root['id'], root['user']
+            plan = []
+            for hop in hops:
+                host, port, user, source = (hop.get(key) for key in ('host', 'port', 'user', 'sourceUser'))
+                if (not isinstance(host, str) or not valid_host(host) or type(port) is not int or not 1 <= port <= 65535
+                        or not isinstance(user, str) or not USER.fullmatch(user)
+                        or not isinstance(source, str) or not USER.fullmatch(source)):
+                    raise ValueError('跳转路径无效，请重新保存该连接。')
+                identifier = hop_key(parent, host, port, user)
+                passwords = {unseal(command) for command in state['commands']
+                             if command['connection'] == source_id and command['user'] == source_user and command.get('secret')
+                             and switch_target(command['script']) == source}
+                plan.append({'id':identifier, 'host':host, 'port':port, 'user':user, 'sourceUser':source,
+                             'parent':source_id, 'switchPassword':next(iter(passwords)) if len(passwords) == 1 else None})
+                parent, source_id, source_user = identifier, identifier, user
+            if (parent != selected['id'] or (hop['host'], hop['port'], hop['user']) !=
+                    (selected['host'], selected['port'], selected['user'])):
+                raise ValueError('跳转路径与目标连接不一致，请重新保存。')
+            return public_connection(root), unseal(root), plan
 
     def login_connection(self, identifier):
         with self.lock:
