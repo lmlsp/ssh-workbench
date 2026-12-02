@@ -335,3 +335,7 @@
 .aura-connection > div { flex:1 1 120px; }
 .aura-connection .pin-item { min-width:28px; padding:3px; }
 .aura-monitor-check-time { margin:8px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
+
+.monitor-collect-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:7px 0; }
+.monitor-collect-actions .p-button { padding:4px 7px; min-height:30px; font-size:13px; }
+.monitor-collect-actions small { color:var(--muted); font-size:12px; }

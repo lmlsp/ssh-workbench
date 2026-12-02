@@ -313,6 +313,27 @@ class Store:
                 connections = set(target['connections'])
             else:
                 connections = set()
+            dependents = []
+            ancestors = set(connections)
+            ancestors.update(root_route_key(item) for item in state['connections']
+                             if item['id'] in connections and item.get('kind') != 'nested')
+            for _ in range(len(state['connections'])):
+                discovered = []
+                for item in state['connections']:
+                    if item.get('kind') != 'nested' or item['id'] in ancestors:
+                        continue
+                    jump = item.get('jump') or {}
+                    parents = {item.get('route'), jump.get('root')}
+                    parent = jump.get('rootKey')
+                    for hop in jump.get('hops', [])[:-1]:
+                        parent = hop_key(parent, hop['host'], hop['port'], hop['user'])
+                        parents.add(parent)
+                    if parents.intersection(ancestors):
+                        discovered.append(item)
+                if not discovered:
+                    break
+                dependents.extend(discovered)
+                ancestors.update(item['id'] for item in discovered)
             impacted = {kind: [] for kind in ('connections', 'commands', 'flows', 'apps')}
             for kind in impacted:
                 impacted[kind] = [item for item in state[kind] if (
@@ -323,14 +344,17 @@ class Store:
             references = [item['name'] for item in state['flows']
                           if item['id'] not in removed_flows and command_ids.intersection(item['steps'])]
             busy = bool(connections.intersection(active_connections))
-            token = sha256(json.dumps([target, impacted], sort_keys=True).encode()).hexdigest()
+            token = sha256(json.dumps([target, impacted, dependents], sort_keys=True).encode()).hexdigest()
             summary = {'name': target['name'], 'references': references, 'busy': busy, 'fingerprint': token,
+                       'dependentConnections':[{'id':item['id'], 'name':item['name']} for item in dependents],
                        'items': {kind: [{'id': item['id'], 'name': item['name']} for item in rows]
                                  for kind, rows in impacted.items()}}
             if fingerprint is None:
                 return summary
             if token != fingerprint:
                 raise ValueError('关联配置已变化，请重新查看需要删除的内容')
+            if dependents:
+                raise ValueError('以下目标机仍依赖这个跳板连接，请先处理其连接配置：' + '、'.join(item['name'] for item in dependents))
             if references:
                 raise ValueError('请先修改引用该指令的流程：' + '、'.join(references))
             if busy:

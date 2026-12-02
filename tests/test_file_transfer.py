@@ -70,3 +70,29 @@ class TerminalFileTransferTests(unittest.TestCase):
         with self.assertRaises(FileConflict):
             self.start('upload', name=path.name, size=7, overwrite=True, version=target['version'])
         self.assertEqual(path.read_bytes(), b'changed externally')
+
+    def test_monitor_uses_current_terminal_and_preserves_typed_input(self):
+        import threading
+        import monitor
+        from unittest.mock import Mock
+        store=Mock()
+        store.current.return_value={'servers':[],'connections':[]}
+        original=self.terminal.context.copy()
+        monitor.invalidate()
+        result=[]
+        with patch.object(monitor,'PROBE','sleep 0.2\n'+monitor.PROBE), patch.object(monitor,'_run_probe') as independent:
+            worker=threading.Thread(target=lambda:result.append(monitor.snapshot(store,terminals=[self.terminal])))
+            worker.start()
+            with self.terminal.condition:
+                self.assertTrue(self.terminal.condition.wait_for(lambda:self.terminal.file_transfer is not None,3))
+            command='printf "monitor-input-preserved\\n"'
+            self.terminal.input(command+'\r')
+            worker.join(8)
+            self.assertFalse(worker.is_alive())
+            with self.terminal.condition:
+                self.assertTrue(self.terminal.condition.wait_for(
+                    lambda:self.terminal.ready and self.terminal.history and self.terminal.history[0]['script']==command,3))
+            self.assertEqual(result[0]['servers'][0]['status'],'online')
+            self.assertEqual(self.terminal.context,original)
+            independent.assert_not_called()
+        monitor.invalidate()

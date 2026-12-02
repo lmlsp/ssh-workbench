@@ -78,9 +78,10 @@ class MonitorSnapshotTests(unittest.TestCase):
             monitor, '_collect_server', return_value={'id': 'direct', 'name': 'App', 'host': 'app.example',
                                                       'port': 22, 'status': 'online'}
         ) as collect:
-            result = monitor.snapshot(Store())
-        self.assertEqual([item['status'] for item in result['servers']], ['online', 'unsupported'])
-        self.assertIn('跳板机', result['servers'][1]['error'])
+            result = monitor.snapshot(Store(), manual={'direct'})
+        self.assertEqual([item['status'] for item in result['servers']], ['online', 'idle'])
+        self.assertEqual(result['servers'][1]['kind'],'nested')
+        self.assertFalse(result['servers'][1]['connected'])
         collect.assert_called_once()
 
 
@@ -118,7 +119,7 @@ class MonitorFailureTests(unittest.TestCase):
         with patch.dict(monitor._CACHE, {}, clear=True), patch.object(monitor, 'CACHE_TTL', 0), patch.object(
                 monitor, '_collect_server', side_effect=[successful, dict(failed), dict(failed)]):
             for _ in range(3):
-                result=monitor.snapshot(store)['servers'][0]
+                result=monitor.snapshot(store, manual={item['id'] for item in store.current()['servers']})['servers'][0]
             self.assertEqual(result['lastSampledAt'], successful['sampledAt'])
             self.assertNotIn('sampledAt',result)
             self.assertEqual(result['status'],'authentication_error')
@@ -157,7 +158,7 @@ class MonitorFailureTests(unittest.TestCase):
 
         monitor.invalidate()
         with patch.object(monitor, '_collect_server', side_effect=fake_collect):
-            result = monitor.snapshot(store)['servers'][0]
+            result = monitor.snapshot(store, manual={item['id'] for item in store.current()['servers']})['servers'][0]
         self.assertEqual(seen, ['key', 'pwd'])
         self.assertEqual(result['status'], 'online')
         self.assertEqual(result['connection'], 'pwd')
@@ -183,8 +184,8 @@ class MonitorFailureTests(unittest.TestCase):
         monitor.invalidate()
         results = []
         with patch.object(monitor, '_collect_server', side_effect=slow_collect):
-            t1 = threading.Thread(target=lambda: results.append(monitor.snapshot(store)['servers'][0]))
-            t2 = threading.Thread(target=lambda: results.append(monitor.snapshot(store)['servers'][0]))
+            t1 = threading.Thread(target=lambda: results.append(monitor.snapshot(store, manual={item['id'] for item in store.current()['servers']})['servers'][0]))
+            t2 = threading.Thread(target=lambda: results.append(monitor.snapshot(store, manual={item['id'] for item in store.current()['servers']})['servers'][0]))
             t1.start()
             self.assertTrue(started.wait(timeout=3))
             t2.start()
@@ -195,7 +196,7 @@ class MonitorFailureTests(unittest.TestCase):
             self.assertEqual(len(results), 2)
             # Invalidation forces a fresh probe on the next snapshot.
             monitor.invalidate('srv')
-            monitor.snapshot(store)
+            monitor.snapshot(store, manual={'srv'})
             self.assertEqual(len(calls), 2)
 
     def test_local_probe_executes_and_sanitizes_env(self):
@@ -234,7 +235,7 @@ class ProgressiveMonitorTests(unittest.TestCase):
         with patch.object(monitor,'_collect_server',side_effect=collect), patch.object(monitor,'CACHE_TTL',0):
             try:
                 start=time.monotonic()
-                initial=monitor.snapshot(store,wait=False)
+                initial=monitor.snapshot(store,wait=False,manual={'slow','fast'})
                 self.assertLess(time.monotonic()-start,0.5)
                 self.assertTrue(started.wait(1))
                 self.assertEqual([row['id'] for row in initial['servers']],['slow','fast'])
@@ -284,7 +285,7 @@ class ProgressiveMonitorTests(unittest.TestCase):
         monitor.invalidate()
         with patch.dict(monitor._CACHE,{'srv':(0,old)},clear=True), patch.object(monitor,'_collect_server',side_effect=collect):
             try:
-                result=monitor.snapshot(store,wait=False)
+                result=monitor.snapshot(store,wait=False,manual={'srv'})
                 self.assertEqual(result['servers'][0]['cpuPercent'],12)
                 self.assertTrue(result['servers'][0]['refreshing'])
                 self.assertNotIn('refreshing',old)
@@ -295,3 +296,43 @@ class ProgressiveMonitorTests(unittest.TestCase):
                 for future in pending:
                     future.result(timeout=4)
                 monitor.invalidate()
+
+
+class ConnectedMonitoringTests(unittest.TestCase):
+    def test_disconnected_servers_are_not_probed_until_explicitly_requested(self):
+        from unittest.mock import Mock
+        store=Mock()
+        store.current.return_value={
+            'servers':[{'id':'direct','host':'app.example','name':'App','connections':['login']},
+                       {'id':'nested','host':'inner.example','name':'Inner','kind':'nested','connections':['inner']}],
+            'connections':[{'id':'login','user':'deploy'},{'id':'inner','kind':'nested','user':'deploy'}],
+        }
+        monitor.invalidate()
+        with patch.object(monitor,'_collect_server',return_value={
+                'id':'direct','connection':'login','status':'online','sampledAt':'2026-12-02T10:00:00+08:00'}) as collect:
+            idle=monitor.snapshot(store)
+            self.assertEqual([item['status'] for item in idle['servers']],['idle','idle'])
+            collect.assert_not_called()
+            monitor.snapshot(store,manual={'direct'})
+            collect.assert_called_once()
+            for _ in range(3):
+                monitor.snapshot(store)
+            collect.assert_called_once()
+        monitor.invalidate()
+
+    def test_busy_connected_terminal_is_reported_without_starting_a_probe(self):
+        import threading
+        from unittest.mock import Mock
+        store=Mock()
+        store.current.return_value={'servers':[],'connections':[]}
+        term=Mock(id='term',closed=False,ready=False,file_transfer=None,run=None,condition=threading.RLock(),
+                  endpoint={'id':'inner','kind':'nested','host':'inner.example','port':22,'route':'parent','user':'deploy','name':'Inner'},
+                  context={'user':'rc','directory':'/tmp'})
+        monitor.invalidate()
+        with patch.object(monitor,'_collect_server') as direct, patch.object(monitor,'_collect_terminal') as via:
+            result=monitor.snapshot(store,terminals=[term])
+        self.assertTrue(result['servers'][0]['connected'])
+        self.assertTrue(result['servers'][0]['waiting'])
+        direct.assert_not_called()
+        via.assert_not_called()
+        monitor.invalidate()

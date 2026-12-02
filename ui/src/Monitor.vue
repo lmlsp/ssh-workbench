@@ -10,18 +10,22 @@ const props=defineProps({
 const servers=ref([]), loading=ref(false), error=ref('');
 const onlineCount=computed(()=>servers.value.filter(server=>server.status==='online').length);
 const pendingCount=computed(()=>servers.value.filter(server=>server.refreshing).length);
-const failedCount=computed(()=>servers.value.filter(server=>!['online','unsupported','loading'].includes(server.status)).length);
+const failedCount=computed(()=>servers.value.filter(server=>!['online','unsupported','loading','idle','waiting'].includes(server.status)).length);
 let timer=null, controller=null, disposed=false;
 
-async function refresh(poll=false) {
-  if(!props.visible||controller)return;
+async function refresh(poll=false, server=null) {
+  if(!props.visible)return;
+  if(controller){
+    if(!server)return;
+    controller.abort();
+  }
   clearTimeout(timer);
   const requestController=new AbortController();
   controller=requestController;
   loading.value=true;
   let delay=15000, nextPoll=false;
   try {
-    const result=await props.controls.request('monitor?progressive=1'+(poll?'&poll=1':''),undefined,requestController.signal);
+    const result=await props.controls.request('monitor?progressive=1'+(poll?'&poll=1':''),server?{server:server.id}:undefined,requestController.signal);
     if(requestController.signal.aborted)return;
     servers.value=result.servers||[];
     error.value='';
@@ -57,16 +61,28 @@ function duration(value) {
 }
 function percent(value) { return `${Math.max(0,Math.min(100,Number(value)||0)).toFixed(0)}%`; }
 function statusText(status) {
-  return {loading:'正在采集',online:'采集正常',connection_error:'连接失败',authentication_error:'认证失败',
+  return {idle:'未采集',waiting:'等待终端空闲',loading:'正在采集',online:'采集正常',connection_error:'连接失败',authentication_error:'认证失败',
     host_key_error:'指纹待确认',collection_error:'采集失败',unsupported:'暂不支持'}[status]||'采集失败';
 }
-function severity(status) { return status==='online'?'success':['unsupported','loading'].includes(status)?'secondary':'danger'; }
+function severity(status) { return status==='online'?'success':['unsupported','loading','idle','waiting'].includes(status)?'secondary':'danger'; }
 function timeText(value) {
   if(!value)return '—';
   const date=new Date(value);
   return Number.isNaN(date.getTime())?value:date.toLocaleString('zh-CN');
 }
+async function collect(server) {
+  if(!server.connected&&server.kind==='nested'){
+    await openTerminal(server);
+    void refresh(false);
+  }else{
+    await refresh(false,server);
+  }
+}
 async function openTerminal(server) {
+  if(server.connected&&server.terminal){
+    props.controls.focusTerminal(server.terminal);
+    return;
+  }
   if(!server.connection)return;
   if(props.controls.focusConnection?.(server.connection))return;
   await props.controls.connect(server.connection);
@@ -84,8 +100,8 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
 <template>
   <section class="aura-monitor" aria-label="服务器监控">
     <header class="aura-monitor-heading">
-      <div><strong>服务器监控</strong><small>{{ servers.length }} 台服务器 · 自动刷新</small></div>
-      <Button label="刷新" size="small" severity="secondary" text :loading="loading" @click="refresh(false)" />
+      <div><strong>服务器监控</strong><small>{{ servers.length }} 台服务器 · 已连接自动采集</small></div>
+      <Button label="刷新已连接" size="small" severity="secondary" text :loading="loading" @click="refresh(false)" />
     </header>
     <div v-if="!error" class="aura-monitor-summary" aria-live="polite">
       <span><i class="monitor-dot online"></i>正常 {{ onlineCount }}</span>
@@ -100,18 +116,25 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
       <header class="aura-monitor-card-head">
         <div class="aura-monitor-server-title">
           <strong>{{ server.name }}</strong>
-          <Tag :value="error?'状态待确认':server.refreshing?'正在采集':statusText(server.status)" :severity="error?'warn':server.refreshing?'info':severity(server.status)" />
+          <Tag :value="error?'状态待确认':server.refreshing?'正在采集':server.waiting?'终端忙碌':!server.connected?'未连接':statusText(server.status)" :severity="error?'warn':server.refreshing?'info':!server.connected||server.waiting?'secondary':severity(server.status)" />
         </div>
         <Button v-if="server.connection" label="终端" size="small" severity="secondary" text
                 :aria-label="'打开 '+server.name+' 终端'" @click="openTerminal(server)" />
       </header>
       <p class="aura-monitor-endpoint">{{ server.host }}<template v-if="server.port">:{{ server.port }}</template>
         <template v-if="server.user"> · {{ server.user }}</template></p>
+      <div class="monitor-collect-actions">
+        <Button :label="!server.connected&&server.kind==='nested'?'连接并采集':'手动采集'" size="small" severity="secondary" outlined
+                :disabled="server.refreshing||server.waiting||!server.connection" @click="collect(server)" />
+        <small v-if="!server.connected">自动采集已暂停</small>
+      </div>
+      <p v-if="server.waiting" class="aura-monitor-message" role="status">终端正在执行命令或传输文件，空闲后自动采集。</p>
+      <p v-if="!server.connected&&server.kind==='nested'" class="aura-monitor-message">连接目标机并按提示完成跳板机认证后采集。</p>
       <p v-if="server.refreshing" class="aura-monitor-message" role="status">
         {{ server.sampledAt?'正在刷新，下方为上次采集结果。':'正在连接并采集指标…' }}
       </p>
       <p v-if="server.error" class="aura-monitor-message error">{{ server.error }}</p>
-      <p v-if="!['online','unsupported','loading'].includes(server.status)" class="aura-monitor-message">
+      <p v-if="!['online','unsupported','loading','idle','waiting'].includes(server.status)" class="aura-monitor-message">
         {{ server.lastSampledAt?'上次成功采集 '+timeText(server.lastSampledAt):'尚无成功采集记录。' }}
       </p>
       <template v-if="server.status==='online'">

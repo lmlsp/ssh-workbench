@@ -102,6 +102,7 @@ class Terminal:
         self.busy_since = time.monotonic()
         self.run = None
         self.file_transfer = None
+        self.monitor_input = ''
         self.wait_timer = None
         self.pending = b''
         self.prompt = b''
@@ -299,6 +300,7 @@ class Terminal:
             with self.condition:
                 self.closed = True
                 self.jump_path.clear()
+                self.monitor_input = ''
                 self.ready = False
                 self.release_files('终端已断开')
                 self.cancel_wait()
@@ -395,6 +397,7 @@ class Terminal:
                 current_run['switchAcknowledged'] = True
         elif event == 'J' and len(values) == 1 and endpoint['id'] == self.endpoint['id']:
             self.release_files(values[0])
+            self.flush_monitor_input()
             self.changed()
         elif event == 'P' and len(values) == 2:
             self.release_files()
@@ -432,6 +435,7 @@ class Terminal:
             else:
                 self.advance()
             self.advance_connection()
+            self.flush_monitor_input()
         elif event == 'D':
             if current_run and current_run['phase'] == 'stopping' and not current_run['payloadSent']:
                 self.write(b'0\n')
@@ -711,10 +715,29 @@ class Terminal:
         self.changed()
         self.write((script + '\r').encode())
 
+    def flush_monitor_input(self):
+        text = getattr(self, 'monitor_input', '')
+        if text and not self.closed:
+            self.monitor_input = ''
+            self.ready = False
+            self.write(text.encode())
+            self.changed()
+
     def input(self, text):
         with self.condition:
+            job = getattr(self, 'file_transfer', None)
+            if job and job.mode == 'monitor':
+                if len(self.monitor_input) + len(text) > 48000:
+                    raise ValueError('监控采集期间暂存的终端输入过长，请稍后再试。')
+                self.monitor_input += text
+                return
+            if '\x03' in text:
+                self.interaction = None
+                self.waiting_for_input = ''
+                self.prompt = b''
             if '\x03' in text and getattr(self, 'jump_path', None):
                 self.jump_path.clear()
+                self.jump_attempt = None
                 self.connection_notice = '已停止自动跳转，可在终端手动操作。'
                 self.changed()
             if getattr(self, 'file_transfer', None):
@@ -841,6 +864,7 @@ class Terminal:
                     'reset': after < self.floor, 'text': base64.b64encode(content).decode(), 'ready': self.ready,
                     'closed': self.closed, 'context': self.context, 'history': history, 'run': run,
                     'inputNotice': '' if self.closed else self.waiting_for_input or getattr(self, 'connection_notice', ''),
+                    'monitoring': bool(transfer and transfer.mode == 'monitor'),
                     'fileTransfer': transfer.id if transfer and transfer.mode in TRANSFER_MODES else None}
 
     def close(self):

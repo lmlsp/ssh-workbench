@@ -15,7 +15,8 @@ import time
 
 from settings import ROOT
 from ssh_login import PasswordTicket
-from terminal import ssh_args
+from catalog import server_id
+from terminal import ACTIVE, ssh_args
 
 
 POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix='server-monitor')
@@ -276,9 +277,27 @@ def _collect_candidates(store, server, candidates):
     return last
 
 
-def _probe_and_cache(store, identifier, base, candidates, candidate_ids, generation):
+def _collect_terminal(base, session):
+    terminal, endpoint, context = session
+    result = {**base, 'connection':endpoint['id'], 'terminal':terminal.id, 'user':context['user']}
     try:
-        result = _collect_candidates(store, base, candidates)
+        with terminal.condition:
+            if terminal.closed or terminal.endpoint['id'] != endpoint['id'] or terminal.context != context:
+                return {**result, 'status':'waiting', 'error':'终端位置已变化，等待下次采集。'}
+            if not terminal.ready or terminal.file_transfer or terminal.run and terminal.run['phase'] in ACTIVE:
+                return {**result, 'status':'waiting', 'error':'终端正在使用，空闲后自动采集。'}
+            job = terminal.start_files({'connection':endpoint['id'], 'user':context['user']},
+                                       {'mode':'monitor', 'directory':context['directory'], 'script':PROBE})
+        result.update(parse_probe(job.prepare()['output']))
+    except (OSError, ValueError, KeyError):
+        result.update(status='collection_error', error='当前终端无法采集指标，请检查目标机的 Python 3 和系统工具，或稍后重试。')
+    result['checkedAt'] = datetime.now().astimezone().isoformat(timespec='seconds')
+    return result
+
+
+def _probe_and_cache(store, identifier, base, candidates, candidate_ids, generation, session=None):
+    try:
+        result = _collect_terminal(base, session) if session else _collect_candidates(store, base, candidates)
     except Exception:
         result = {**base, 'connection':candidates[0]['id'], 'status':'collection_error',
                   'checkedAt':datetime.now().astimezone().isoformat(timespec='seconds'), 'error':'监控采集失败。'}
@@ -290,71 +309,103 @@ def _probe_and_cache(store, identifier, base, candidates, candidate_ids, generat
                            or previous[1].get('connection') in candidate_ids):
             result['lastSampledAt'] = previous[1].get('lastSampledAt') or previous[1].get('sampledAt')
         if _CONTROL_GEN == generation:
-            _CACHE[identifier] = (time.monotonic(), result)
+            if result.get('status') != 'waiting':
+                _CACHE[identifier] = (time.monotonic(), result)
             active = _INFLIGHT.get(identifier)
             if active and active[0] == (generation, candidate_ids):
                 _INFLIGHT.pop(identifier, None)
     return result
 
 
-def snapshot(store, wait=True, refresh=True):
-    """Return completed probes and optionally wait for pending servers."""
+def snapshot(store, wait=True, refresh=True, terminals=(), manual=()):
+    """Automatically sample connected terminals, with explicit one-shot saved connections."""
     state = store.current()
     connections = {item['id']: item for item in state.get('connections', [])}
-    servers = state.get('servers', [])
-    active_ids = {server['id'] for server in servers}
+    servers = {server['id']:server for server in state.get('servers', [])}
+    sessions = {}
+    for terminal in terminals:
+        with terminal.condition:
+            if terminal.closed or not terminal.context:
+                continue
+            endpoint, context = dict(terminal.endpoint), dict(terminal.context)
+            identifier = server_id(endpoint)
+            sessions.setdefault(identifier, []).append((terminal, endpoint, context))
+            if identifier not in servers:
+                servers[identifier] = {**endpoint, 'id':identifier, 'connections':[endpoint['id']]}
+    if set(manual) - servers.keys():
+        raise ValueError('请选择已有服务器进行采集。')
     with _CACHE_LOCK:
-        for stale in [key for key in _CACHE if key not in active_ids]:
+        for stale in [key for key in _CACHE if key not in servers]:
             _CACHE.pop(stale, None)
-        for stale in [key for key in _INFLIGHT if key not in active_ids]:
+        for stale in [key for key in _INFLIGHT if key not in servers]:
             _INFLIGHT.pop(stale, None)
     now = time.monotonic()
     results, pending = {}, {}
-    for server in servers:
-        base = {'id': server['id'], 'name': server['name'], 'host': server['host'], 'port': server.get('port')}
-        if server.get('kind') == 'nested':
-            results[server['id']] = {**base, 'status': 'unsupported', 'error': '跳板机内层连接暂不支持独立监控。'}
-            continue
-        candidates = [connections[key] for key in server.get('connections', []) if key in connections
-                      and connections[key].get('kind') != 'nested']
-        if not candidates:
-            results[server['id']] = {**base, 'status': 'unsupported', 'error': '没有可用于采集的 SSH 连接。'}
-            continue
-        # Prefer local or key-authenticated logins first, falling back to password logins if needed.
+    for identifier, server in servers.items():
+        active = sessions.get(identifier, [])
+        base = {key:server[key] for key in ('id', 'name', 'host', 'port', 'kind', 'via') if key in server}
+        base['connected'] = bool(active)
+        candidates = [connections[key] for key in server.get('connections', []) if key in connections]
         candidates.sort(key=lambda item: (item.get('kind') != 'local', bool(item.get('passwordSet', False))))
-        candidate_ids = tuple(item['id'] for item in candidates)
+        session = None
+        for item in active:
+            terminal = item[0]
+            with terminal.condition:
+                if terminal.ready and not terminal.file_transfer and not (terminal.run and terminal.run['phase'] in ACTIVE):
+                    session = item
+                    break
         with _CACHE_LOCK:
-            cached = _CACHE.get(server['id'])
+            cached = _CACHE.get(identifier)
+            previous = cached[1] if cached else {}
+            running = _INFLIGHT.get(identifier)
+            if running and not running[1].done():
+                pending[identifier] = (base, running[1], cached, active[0] if active else None)
+                continue
+            if active and not session:
+                results[identifier] = {**previous, **base, 'waiting':True,
+                                       'terminal':active[0][0].id, 'connection':active[0][1]['id'],
+                                       'status':previous.get('status', 'waiting')}
+                continue
+            if not active and (identifier not in manual or server.get('kind') == 'nested'):
+                results[identifier] = {**previous, **base, 'status':previous.get('status', 'idle'),
+                                       'connection':candidates[0]['id'] if candidates else None}
+                continue
+            if session:
+                candidates = [{'id':session[1]['id'], 'user':session[2]['user']}]
+            if not candidates:
+                results[identifier] = {**base, 'status':'idle', 'error':'没有可用于采集的连接。'}
+                continue
+            candidate_ids = tuple(item['id'] for item in candidates)
             if cached and cached[1].get('connection') not in candidate_ids:
                 cached = None
-            key = (_CONTROL_GEN, candidate_ids)
-            running = _INFLIGHT.get(server['id'])
-            collecting = running and running[0] == key and not running[1].done()
-            if cached and not collecting and (not refresh or now - cached[0] < CACHE_TTL):
-                results[server['id']] = {**cached[1], **base}
+            if cached and session and cached[1].get('user') != session[2]['user']:
+                cached = None
+            if cached and identifier not in manual and (not refresh or now-cached[0] < CACHE_TTL):
+                results[identifier] = {**cached[1], **base, 'terminal':session[0].id if session else None}
                 continue
-            if collecting:
-                future = running[1]
-            else:
-                future = POOL.submit(_probe_and_cache, store, server['id'], base, candidates, candidate_ids, _CONTROL_GEN)
-                _INFLIGHT[server['id']] = (key, future)
-        pending[server['id']] = (base, candidates[0], future, cached)
+            key = (_CONTROL_GEN, candidate_ids)
+            future = POOL.submit(_probe_and_cache, store, identifier, base, candidates, candidate_ids, _CONTROL_GEN, session)
+            _INFLIGHT[identifier] = (key, future)
+        pending[identifier] = (base, future, cached, session)
 
-    for identifier, (base, connection, future, cached) in pending.items():
+    for identifier, (base, future, cached, session) in pending.items():
         if not wait and not future.done():
-            previous = cached[1] if cached else {
-                'connection':connection['id'], 'user':connection.get('user', ''), 'status':'loading',
-            }
+            previous = cached[1] if cached else {'status':'loading'}
             results[identifier] = {**previous, **base, 'refreshing':True}
-            continue
-        try:
-            results[identifier] = future.result()
-        except Exception:
-            results[identifier] = {**base, 'connection':connection['id'], 'status':'collection_error',
-                                   'checkedAt':datetime.now().astimezone().isoformat(timespec='seconds'), 'error':'监控采集失败。'}
+        else:
+            try:
+                results[identifier] = {**future.result(), **base}
+            except Exception:
+                results[identifier] = {**base, 'status':'collection_error',
+                                       'checkedAt':datetime.now().astimezone().isoformat(timespec='seconds'), 'error':'监控采集失败。'}
+        if session:
+            results[identifier]['terminal'] = session[0].id
+        if 'connection' not in results[identifier]:
+            ids = servers[identifier].get('connections', [])
+            results[identifier]['connection'] = ids[0] if ids else None
 
     return {
-        'servers': [results[server['id']] for server in servers],
+        'servers': [results[identifier] for identifier in servers],
         'generatedAt': datetime.now().astimezone().isoformat(timespec='seconds'),
         'refreshAfter': CACHE_TTL,
         'refreshing': any(server.get('refreshing', False) for server in results.values()),

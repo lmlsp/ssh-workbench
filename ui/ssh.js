@@ -85,6 +85,7 @@ function workspaceState() {
     splitLayout:workspace.tiled?workspace.splitLayout.preset:'single',
     terminalName:terminal?.connectionName, user:context?.user, directory:context?.directory,
     terminalId:terminal?.meta.id, fileTransfer:terminal?.packet?.fileTransfer,
+    monitoring:Boolean(terminal?.packet?.monitoring),
     terminalClosed:Boolean(terminal?.meta.closed),
     terminalReady:Boolean(terminal?.packet?.ready),
     inputNotice:terminal?.packet?.inputNotice||'',
@@ -609,11 +610,12 @@ async function askDelete(collection,id) {
       const li=document.createElement('li'); li.textContent=`${labels[kind]} ${items.length} 项 · ${items.map(item=>item.name).join('、')}`; return li;
     }));
     list.hidden=collection==='commands'||collection==='flows';
-    const blocked=summary.busy||summary.references.length>0;
+    const dependents=summary.dependentConnections||[];
+    const blocked=summary.busy||summary.references.length>0||dependents.length>0;
     $('#confirm-delete').hidden=blocked;
     $('#cancel-delete').textContent=blocked?'关闭':'取消';
     $('#delete-message').textContent=collection==='flows'?'只删除保存的流程。':collection==='commands'?'删除这条快捷指令。':'删除以下关联的本机配置。';
-    message('#delete-error',summary.references.length?`请先修改引用它的流程：${summary.references.join('、')}`:
+    message('#delete-error',dependents.length?`以下目标机仍依赖这个跳板连接，请先处理其连接配置：${dependents.map(item=>item.name).join('、')}`:summary.references.length?`请先修改引用它的流程：${summary.references.join('、')}`:
       summary.busy?'还有终端任务在运行或等待输入，请先处理完再删除。':'');
     $('#delete-dialog').showModal();
   } catch(error){message('#notice',error.message);}

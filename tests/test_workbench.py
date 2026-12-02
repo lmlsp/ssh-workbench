@@ -724,3 +724,40 @@ class ReconnectStateTests(unittest.TestCase):
         terminal.input('\x03')
         self.assertEqual(terminal.jump_path,[])
         terminal.write.assert_called_once_with(b'\x03')
+
+
+class JumpCleanupTests(unittest.TestCase):
+    def test_cancel_discards_pending_password_response(self):
+        term=Terminal.__new__(Terminal)
+        term.condition=threading.RLock()
+        term.run=None
+        term.ready=False
+        term.jump_path=[{'id':'target'}]
+        term.jump_attempt='ssh'
+        term.changed=Mock()
+        term.write=Mock()
+        term.prepare_input('ssh','fixture-response',login='deploy',host='target.example')
+        term.input('\x03')
+        self.assertIsNone(term.interaction)
+        self.assertEqual(term.waiting_for_input,'')
+        term.write.assert_called_once_with(b'\x03')
+
+
+class JumpDeletionTests(unittest.TestCase):
+    setUp = StoreTests.setUp
+    connection = StoreTests.connection
+
+    def test_deletion_blocks_new_and_legacy_dependents(self):
+        root=self.connection('Jump','jump.example')
+        nested=routed_endpoint(root,pack(['target.example','22','operator']).decode())
+        for legacy in (False,True):
+            if legacy:
+                nested.pop('jump')
+            raw=self.store.read()
+            raw['connections']=[root,nested]
+            self.store.write(raw)
+            preview=self.store.deletion('connections',root['id'])
+            self.assertEqual(preview['dependentConnections'],[{'id':nested['id'],'name':nested['name']}])
+            with self.assertRaisesRegex(ValueError,'仍依赖'):
+                self.store.deletion('connections',root['id'],preview['fingerprint'])
+            self.assertEqual(len(self.store.current()['connections']),2)

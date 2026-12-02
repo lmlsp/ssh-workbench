@@ -39,6 +39,7 @@ const fileBlock=computed(()=>{
   if(!state?.terminalId)return {title:'先打开一个终端',detail:'在左侧「服务器」选择连接，登录后即可操作文件。'};
   if(state.terminalClosed)return {title:'终端已断开',detail:'请切换到已连接的终端，或从「服务器」重新打开连接。'};
   if(folder.value?.loading)return {title:'正在读取目录…'};
+  if(state.monitoring)return {title:'正在采集服务器指标',detail:'采集完成后会自动恢复文件操作。'};
   if(state.fileTransfer)return {title:'此终端正在传输文件',detail:'传输完成后即可操作，也可在底部「传输」面板取消。'};
   if(state.automation){
     if(state.automation.phase==='stopping')return {title:'正在退出自动化…',detail:'完成后会自动更新可用操作。'};

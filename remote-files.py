@@ -8,6 +8,7 @@ from pathlib import Path
 import select
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import termios
@@ -199,6 +200,15 @@ def operate(wire):
     if action != b'Q':
         raise ValueError('文件操作请求格式不正确')
     request = json.loads(payload)
+    if request['mode'] == 'monitor':
+        result = subprocess.run(['bash', '-s'], input=request['script'], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6)
+        if result.returncode:
+            raise ValueError('当前用户无法完成指标采集，请检查系统工具和读取权限。')
+        if len(result.stdout.encode()) > 48 * 1024:
+            raise ValueError('监控响应过大，请检查目标机的挂载信息。')
+        wire.check_cancel()
+        return {'output':result.stdout}
     directory = Path(request['directory']).resolve(strict=True)
     if not directory.is_dir():
         raise ValueError('该路径不是目录')
@@ -241,6 +251,8 @@ def main():
             result = {'status':'failed', 'error':'当前用户没有这个路径的访问权限'}
         except FileNotFoundError:
             result = {'status':'failed', 'error':'文件或目录已不存在'}
+        except subprocess.TimeoutExpired:
+            result = {'status':'failed', 'error':'指标采集超时，请稍后重试。'}
         except (ValueError, TimeoutError, OSError, EOFError) as exc:
             result = {'status':'failed', 'error':getattr(exc,'strerror',None) or str(exc)}
         wire.send('result', json_bytes(result))
