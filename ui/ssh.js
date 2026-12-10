@@ -965,6 +965,10 @@ window.workbenchControls=Object.freeze({
   onTransferClose(handler){confirmTransferClose=handler;},
   addConnection(){openEditor('connections');},
   setSplitLayout(preset){workspace.setSplitLayout(preset);},
+  setPanelResizing(active){
+    if(active)workspace.beginSplitResize();
+    else workspace.endSplitResize();
+  },
   showSide(side){
     if(!['commands','flows','history'].includes(side))return;
     state.side=side;

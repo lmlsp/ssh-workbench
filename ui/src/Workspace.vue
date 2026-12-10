@@ -2,8 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import Button from 'primevue/button';
 import Tag from 'primevue/tag';
-import Splitter from 'primevue/splitter';
-import SplitterPanel from 'primevue/splitterpanel';
 import Tabs from 'primevue/tabs';
 import TabList from 'primevue/tablist';
 import Tab from 'primevue/tab';
@@ -40,11 +38,22 @@ try {
   if(stored&&typeof stored==='object'&&!Array.isArray(stored))savedLayout=stored;
 }catch{}
 const leftView=ref(['servers','files','monitor'].includes(savedLayout.leftView)?savedLayout.leftView:'servers');
-const minimumSizes=[17,32,17], defaultSizes=[22,55,23];
-const validSizes=Array.isArray(savedLayout.sizes)&&savedLayout.sizes.length===3
-  &&savedLayout.sizes.every((value,index)=>Number.isFinite(value)&&value>=minimumSizes[index])
-  &&Math.abs(savedLayout.sizes.reduce((sum,value)=>sum+value,0)-100)<.1;
-const panelSizes=ref(validSizes?[...savedLayout.sizes]:[...defaultSizes]);
+const minimumWidths={left:200,right:220};
+const defaultWidths={left:310,right:325};
+const terminalMinimum=354, dividerWidth=10, maximumSideWidth=680;
+const sides=['left','right'];
+function initialPanelWidth(side,index) {
+  const stored=savedLayout.widths?.[side];
+  if(Number.isFinite(stored))return Math.max(minimumWidths[side],Math.min(maximumSideWidth,stored));
+  const percent=savedLayout.sizes?.[index];
+  if(Number.isFinite(percent)&&percent>=17&&percent<=51){
+    return Math.max(minimumWidths[side],Math.min(maximumSideWidth,Math.round(percent*14)));
+  }
+  return defaultWidths[side];
+}
+const panelWidths=ref({left:initialPanelWidth('left',0),right:initialPanelWidth('right',2)});
+const dock=ref(null), dockWidth=ref(0), draggedWidths=shallowRef(null);
+let dockObserver, resizeSession, resizeFrame=0;
 const savedSide=['commands','flows','history'].includes(savedLayout.side)?savedLayout.side:'flows';
 const renameTarget=ref(null), terminalName=ref(''), renameError=ref(''), renameInput=ref(null);
 const aboutOpen=ref(false), about=ref(null), aboutError=ref(''), aboutLoading=ref(false);
@@ -72,31 +81,89 @@ function connectionPinned(connection){return Boolean(state.value?.pinnedItems?.i
 const operationTab={root:{'aria-controls':'sidebar-content'}};
 let unsubscribe;
 
-function savePanelSizes({sizes}) {
-  if(narrow.value||!Array.isArray(sizes)||sizes.length!==3||!sizes.every(Number.isFinite))return;
-  const visible=[connectionsOpen.value,true,operationsOpen.value];
-  const available=100-panelSizes.value.reduce((sum,value,index)=>sum+(visible[index]?0:value),0);
-  const sum=sizes.reduce((total,value,index)=>total+(visible[index]?value:0),0);
-  if(sum<=0)return;
-  const minimum=minimumSizes.reduce((total,value,index)=>total+(visible[index]?value:0),0);
-  const surplus=sizes.map((value,index)=>visible[index]?Math.max(0,value/sum*available-minimumSizes[index]):0);
-  const totalSurplus=surplus.reduce((total,value)=>total+value,0);
-  if(totalSurplus<=0)return;
-  panelSizes.value=panelSizes.value.map((value,index)=>visible[index]
-    ?minimumSizes[index]+surplus[index]/totalSurplus*(available-minimum):value);
+const visibleSides=computed(()=>sides.filter(side=>side==='left'?connectionsOpen.value:operationsVisible.value));
+const sideRoom=computed(()=>Math.max(0,dockWidth.value-terminalMinimum-visibleSides.value.length*dividerWidth));
+const displayedWidths=computed(()=>{
+  if(draggedWidths.value)return draggedWidths.value;
+  const visible=visibleSides.value;
+  const total=visible.reduce((sum,side)=>sum+panelWidths.value[side],0);
+  const minimum=visible.reduce((sum,side)=>sum+minimumWidths[side],0);
+  const fraction=total<=sideRoom.value||total===minimum?1:Math.max(0,(sideRoom.value-minimum)/(total-minimum));
+  return Object.fromEntries(sides.map(side=>[side,visible.includes(side)
+    ?Math.round(minimumWidths[side]+(panelWidths.value[side]-minimumWidths[side])*fraction):0]));
+});
+const dockStyle=computed(()=>({
+  '--left-panel-width':displayedWidths.value.left+'px',
+  '--right-panel-width':displayedWidths.value.right+'px',
+}));
+function limitWidth(side, width, otherWidth) {
+  const maximum=Math.min(maximumSideWidth,sideRoom.value-otherWidth);
+  return Math.max(minimumWidths[side],Math.min(Math.round(width),maximum));
 }
+function beginPanelResize(side,event) {
+  if(!event.isPrimary||event.button!==0||narrow.value)return;
+  const widths={...displayedWidths.value};
+  const handle=event.currentTarget;
+  event.preventDefault();
+  handle.focus({preventScroll:true});
+  handle.setPointerCapture(event.pointerId);
+  resizeSession={side,widths,handle,pointer:event.pointerId,start:event.clientX,current:event.clientX};
+  draggedWidths.value=widths;
+  props.controls.setPanelResizing(true);
+}
+function applyPanelResize() {
+  resizeFrame=0;
+  if(!resizeSession)return;
+  const {side,widths,start,current}=resizeSession;
+  const other=side==='left'?'right':'left';
+  const offset=(current-start)*(side==='left'?1:-1);
+  draggedWidths.value={...widths,[side]:limitWidth(side,widths[side]+offset,widths[other])};
+}
+function movePanelResize(event) {
+  if(resizeSession?.pointer!==event.pointerId)return;
+  resizeSession.current=event.clientX;
+  if(!resizeFrame)resizeFrame=requestAnimationFrame(applyPanelResize);
+}
+function finishPanelResize(event) {
+  if(!resizeSession||(event&&event.pointerId!==resizeSession.pointer))return;
+  const {side,widths,handle,pointer}=resizeSession;
+  cancelAnimationFrame(resizeFrame);
+  if(event?.type==='pointerup')resizeSession.current=event.clientX;
+  applyPanelResize();
+  if(draggedWidths.value[side]!==widths[side]){
+    const updated={...panelWidths.value};
+    for(const visible of visibleSides.value)updated[visible]=draggedWidths.value[visible];
+    panelWidths.value=updated;
+  }
+  resizeSession=null;
+  draggedWidths.value=null;
+  if(handle.hasPointerCapture(pointer))handle.releasePointerCapture(pointer);
+  props.controls.setPanelResizing(false);
+}
+function resizeWithKey(side,event) {
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+  event.preventDefault();
+  const other=side==='left'?'right':'left';
+  const widths=displayedWidths.value;
+  const step=(event.key==='ArrowRight'?1:-1)*(side==='left'?1:-1)*16;
+  const requested=event.key==='Home'?minimumWidths[side]:event.key==='End'?maximumSideWidth:widths[side]+step;
+  const width=limitWidth(side,requested,widths[other]);
+  if(width===widths[side])return;
+  panelWidths.value={...panelWidths.value,[other]:widths[other]||panelWidths.value[other],[side]:width};
+}
+watch([narrow,connectionsOpen,operationsVisible],()=>finishPanelResize(),{flush:'sync'});
 function resetPanelLayout() {
-  panelSizes.value=[...defaultSizes];
+  panelWidths.value={...defaultWidths};
   leftView.value='servers';
   connectionsOpen.value=!narrow.value;
   operationsOpen.value=true;
   props.controls.showSide('flows');
 }
-watch([leftView,connectionsOpen,operationsOpen,panelSizes,()=>state.value?.side],()=>{
+watch([leftView,connectionsOpen,operationsOpen,panelWidths,()=>state.value?.side],()=>{
   try{
     localStorage.setItem(layoutStorage,JSON.stringify({
       leftView:leftView.value,connectionsOpen:connectionsOpen.value,operationsOpen:operationsOpen.value,
-      sizes:panelSizes.value,side:state.value?.side||savedSide,
+      widths:panelWidths.value,side:state.value?.side||savedSide,
     }));
   }catch{}
 });
@@ -152,12 +219,20 @@ onMounted(()=>{
   tabsDock.value.append(props.tabs);
   terminalDock.value.append(props.terminals);
   operationsDock.value.append(props.operations);
+  dockObserver=new ResizeObserver(([entry])=>{
+    if(dockWidth.value===entry.contentRect.width)return;
+    finishPanelResize();
+    dockWidth.value=entry.contentRect.width;
+  });
+  dockObserver.observe(dock.value);
   narrowViewport.addEventListener('change',updateViewport);
   unsubscribe=props.controls.subscribe(value=>{state.value=value;});
   props.controls.showSide(savedSide);
   props.controls.onRenameTerminal(editTerminalName);
 });
 onBeforeUnmount(()=>{
+  finishPanelResize();
+  dockObserver?.disconnect();
   narrowViewport.removeEventListener('change',updateViewport);
   unsubscribe?.();
   props.controls.onRenameTerminal(null);
@@ -229,8 +304,8 @@ onBeforeUnmount(()=>{
             aria-controls="aura-connections" aria-expanded="false" @click="toggleConnections">
       <span aria-hidden="true">›</span>
     </Button>
-    <Splitter class="aura-splitter" :class="{'hide-connections':!connectionsOpen,'hide-operations':!operationsVisible}" :gutterSize="7" @resizeend="savePanelSizes">
-      <SplitterPanel id="aura-connections" :size="panelSizes[0]" :minSize="17" class="aura-connections">
+    <div ref="dock" class="aura-splitter" :class="{'is-resizing':draggedWidths}" :style="dockStyle">
+      <div v-show="connectionsOpen" id="aura-connections" class="aura-panel aura-connections">
         <div class="aura-pane-title">
           <Button id="collapse-connections" class="aura-collapse-toggle" size="small" severity="secondary" text
                   aria-label="收起左侧面板" title="收起左侧面板" aria-controls="aura-connections"
@@ -264,8 +339,13 @@ onBeforeUnmount(()=>{
         </div>
         <Files :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
         <Monitor v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />
-      </SplitterPanel>
-      <SplitterPanel :size="panelSizes[1]" :minSize="32" class="aura-terminals">
+      </div>
+      <div v-if="!narrow&&connectionsOpen" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
+           aria-label="调整左侧面板宽度" aria-controls="aura-connections" :aria-valuemin="minimumWidths.left"
+           :aria-valuemax="limitWidth('left',maximumSideWidth,displayedWidths.right)" :aria-valuenow="displayedWidths.left"
+           @pointerdown="beginPanelResize('left',$event)" @pointermove="movePanelResize" @pointerup="finishPanelResize"
+           @pointercancel="finishPanelResize" @lostpointercapture="finishPanelResize" @keydown="resizeWithKey('left',$event)"></div>
+      <div class="aura-panel aura-terminals">
         <div class="aura-terminal-toolbar">
           <div ref="tabsDock" class="aura-terminal-tabs"></div>
           <Button label="重命名" size="small" severity="secondary" text :disabled="!state?.terminalId"
@@ -282,11 +362,16 @@ onBeforeUnmount(()=>{
           </Popover>
         </div>
         <div class="aura-terminal-body" ref="terminalDock"></div>
-      </SplitterPanel>
-      <SplitterPanel :size="panelSizes[2]" :minSize="17" class="aura-operations">
+      </div>
+      <div v-if="!narrow&&operationsVisible" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
+           aria-label="调整右侧面板宽度" aria-controls="terminal-sidebar" :aria-valuemin="minimumWidths.right"
+           :aria-valuemax="limitWidth('right',maximumSideWidth,displayedWidths.left)" :aria-valuenow="displayedWidths.right"
+           @pointerdown="beginPanelResize('right',$event)" @pointermove="movePanelResize" @pointerup="finishPanelResize"
+           @pointercancel="finishPanelResize" @lostpointercapture="finishPanelResize" @keydown="resizeWithKey('right',$event)"></div>
+      <div v-show="operationsVisible" class="aura-panel aura-operations">
         <div ref="operationsDock" class="aura-operation-body"></div>
-      </SplitterPanel>
-    </Splitter>
+      </div>
+    </div>
     <Button v-show="!operationsVisible" id="expand-operations" class="aura-edge-toggle aura-edge-right"
             size="small" severity="secondary" outlined aria-label="展开快捷操作" title="展开快捷操作"
             aria-controls="terminal-sidebar" aria-expanded="false" @click="toggleOperations">

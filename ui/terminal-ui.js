@@ -1,5 +1,26 @@
 'use strict';
 
+function copyTerminalText(text) {
+  // Clipboard API is restricted to secure contexts. Use the copy event on
+  // plain HTTP without moving focus away from the terminal.
+  let copied = false;
+  const copy = event => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain',text);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    copied = true;
+  };
+  document.addEventListener('copy',copy,true);
+  try {
+    return document.execCommand('copy') && copied;
+  } catch {
+    return false;
+  } finally {
+    document.removeEventListener('copy',copy,true);
+  }
+}
+
 class TerminalPanel {
   constructor(meta, workspace, ordinal) {
     this.meta = meta;
@@ -57,6 +78,15 @@ class TerminalPanel {
     this.terminal.open(this.mountPoint);
     this.viewport = $('.xterm-viewport', this.mountPoint);
     this.terminal.parser.registerOscHandler(52, () => true);
+    this.mountPoint.addEventListener('mousedown',event=>{
+      if(!event.isTrusted||event.button!==0||!event.target.closest('.xterm-screen'))return;
+      if(this.terminal.modes.mouseTrackingMode!=='none'&&!event.shiftKey)return;
+      this.selectionGesture?.abort();
+      this.selectionGesture=new AbortController();
+      document.addEventListener('mouseup',release=>{
+        if(release.isTrusted&&release.button===0)void this.copySelection();
+      },{once:true,signal:this.selectionGesture.signal});
+    },true);
     this.terminal.onData(value => this.input(value));
     this.terminal.onResize(dimensions=>{
       this.pendingDimensions=dimensions;
@@ -64,6 +94,30 @@ class TerminalPanel {
     });
     this.observer = new ResizeObserver(() => this.scheduleFit());
     this.observer.observe(this.host);
+  }
+
+  async copySelection() {
+    const text=this.terminal.getSelection();
+    if(!text)return;
+    const request={};
+    this.copyRequest=request;
+    let copied=false;
+    if(navigator.clipboard?.writeText){
+      try{
+        await navigator.clipboard.writeText(text);
+        copied=true;
+      }catch{}
+    }
+    if(this.copyRequest!==request||!this.node.isConnected)return;
+    if(!copied){
+      if(this.terminal.getSelection()!==text)return;
+      copied=copyTerminalText(text);
+    }
+    const notice=$('.terminal-copy-notice',this.node);
+    notice.textContent=copied?'已复制':'自动复制失败，请右键复制。';
+    notice.hidden=false;
+    clearTimeout(this.copyTimer);
+    this.copyTimer=setTimeout(()=>{notice.hidden=true;},copied?1600:3500);
   }
 
   resize() {
@@ -107,6 +161,9 @@ class TerminalPanel {
   }
 
   dispose() {
+    this.selectionGesture?.abort();
+    this.copyRequest=null;
+    clearTimeout(this.copyTimer);
     clearTimeout(this.inputTimer);
     clearTimeout(this.sizeTimer);
     cancelAnimationFrame(this.fitFrame);
