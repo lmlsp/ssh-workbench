@@ -83,7 +83,9 @@ function workspaceState() {
     sidebarOpen:$('#terminal-sidebar').dataset.open==='true',
     terminalCount:workspace.panels.size,
     openCount:[...workspace.panels.values()].filter(panel=>!panel.meta.closed).length,
-    splitLayout:workspace.tiled?workspace.splitLayout.preset:'single',
+    splitLayout:workspace.splitLayout.preset,
+    terminalMaximized:workspace.maximized===terminal?.meta.id,
+    canMaximizeTerminal:workspace.canMaximize(),
     terminalName:terminal?.connectionName, terminalLabel:terminal?.displayName, user:context?.user, directory:context?.directory,
     terminalId:terminal?.meta.id, fileTransfer:terminal?.packet?.fileTransfer,
     monitoring:Boolean(terminal?.packet?.monitoring),
@@ -804,7 +806,7 @@ $$('[data-view]').forEach(node=>{node.onclick=()=>show(node.dataset.view);});
 $$('[data-side]').forEach(node=>{node.onclick=()=>{state.side=node.dataset.side;renderSidebar();};});
 $('#attach-form').onsubmit=event=>{event.preventDefault();void connect($('#terminal-connection').value);};
 $('#terminal-connection').onchange=renderSidebar;
-$('#toggle-split').onclick=()=>workspace.toggleTiles();
+$('#toggle-split').onclick=()=>workspace.toggleMaximize();
 $('#sidebar-toggle').onclick=()=>setSidebarOpen($('#terminal-sidebar').dataset.open!=='true',true);
 $('#sidebar-hide').onclick=()=>setSidebarOpen(false,true);
 document.addEventListener('keydown',event=>{
@@ -965,6 +967,8 @@ window.workbenchControls=Object.freeze({
   onTransferClose(handler){confirmTransferClose=handler;},
   addConnection(){openEditor('connections');},
   setSplitLayout(preset){workspace.setSplitLayout(preset);},
+  splitWith(id,edge){workspace.splitWith(id,edge);},
+  toggleMaximizeTerminal(){workspace.toggleMaximize();},
   setPanelResizing(active){
     if(active)workspace.beginSplitResize();
     else workspace.endSplitResize();

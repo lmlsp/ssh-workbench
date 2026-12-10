@@ -1,6 +1,6 @@
 'use strict';
 
-const terminalSplitPresets = ['auto', 'columns', 'rows', 'floating'];
+const terminalSplitPresets = ['tabs', 'auto', 'columns', 'rows', 'floating'];
 const terminalPaneMinimum = { width: 244, height: 194 };
 const terminalDividerSize = 8;
 
@@ -52,13 +52,18 @@ function terminalTreeMinimum(axis, first, second) {
 class TerminalLayout {
   constructor(workspace) {
     this.workspace=workspace;
-    this.preset='auto';
+    this.preset='tabs';
+    this.groups=[];
     this.positions=new Map();
   }
 
   restore(saved) {
-    this.tree=parseTerminalTree(saved?.tree);
-    this.preset=terminalSplitPresets.includes(saved?.preset)?saved.preset:this.tree?'custom':'auto';
+    const savedGroups=Array.isArray(saved?.groups)?saved.groups:saved?.tree?[saved.tree]:[];
+    const seen=new Set();
+    this.groups=savedGroups.map(group=>parseTerminalTree(group,seen)).filter(group=>group&&typeof group==='object');
+    const preset=saved?.preset;
+    // Earlier versions saved "auto" even when the user had not picked a layout.
+    if(terminalSplitPresets.includes(preset)&&(preset!=='auto'||Array.isArray(saved?.groups)))this.preset=preset;
     if(saved?.positions&&typeof saved.positions==='object'){
       for(const [id,rect] of Object.entries(saved.positions)){
         if(rect&&['x','y','width','height'].every(key=>Number.isFinite(rect[key])))this.positions.set(id,rect);
@@ -94,33 +99,50 @@ class TerminalLayout {
     this.key=null;
   }
 
-  reconcile(ids, selected) {
-    const idsSet=new Set(ids);
-    for(const id of this.positions.keys())if(!idsSet.has(id))this.positions.delete(id);
-    if(this.preset==='floating')return;
-    const previous=this.tree;
-    if (this.preset==='custom') {
-      let tree=keepTerminalLeaves(previous,idsSet);
-      const leaves=new Set(terminalLeaves(tree));
-      for (const id of ids) {
-        if (leaves.has(id))continue;
-        const target=leaves.has(selected)?selected:[...leaves].at(-1);
-        tree=target?replaceTerminalLeaf(tree,target,{axis:'rows',ratio:.5,first:target,second:id}):id;
-        leaves.add(id);
-      }
-      this.tree=tree;
-      if (ids.length<2)this.setPreset('auto');
-      return;
-    }
+  reconcile(ids) {
+    const allowed=new Set(ids);
+    for(const id of this.positions.keys())if(!allowed.has(id))this.positions.delete(id);
+    this.groups=this.groups.map(group=>keepTerminalLeaves(group,allowed)).filter(group=>group&&typeof group==='object');
+    if(this.preset==='tabs'||this.preset==='floating')return;
     const key=JSON.stringify([this.preset,this.wide,ids]);
-    if (key===this.key)return;
+    if(key===this.key)return;
     this.key=key;
-    if (this.preset==='auto' && this.wide!==false && ids.length>1) {
+    if(this.preset==='auto'&&this.wide!==false&&ids.length>1){
       const middle=Math.ceil(ids.length/2);
       this.tree={axis:'columns',ratio:.5,
         first:splitTerminalLeaves(ids.slice(0,middle),'rows'),
         second:splitTerminalLeaves(ids.slice(middle),'rows')};
-    } else this.tree=splitTerminalLeaves(ids,this.preset==='columns'?'columns':'rows');
+    }else{
+      this.tree=splitTerminalLeaves(ids,this.preset==='columns'?'columns':'rows');
+    }
+  }
+
+  groupFor(id) {
+    if(this.preset==='tabs')return this.groups.find(group=>terminalLeaves(group).includes(id));
+    if(this.preset!=='floating'&&typeof this.tree==='object')return this.tree;
+    return null;
+  }
+
+  split(id,neighbor,edge) {
+    if(id===neighbor||!this.workspace.panels.has(id)||!this.workspace.panels.has(neighbor))return;
+    const target=this.preset==='floating'?this.groups.find(group=>terminalLeaves(group).includes(neighbor)):this.groupFor(neighbor);
+    const existing=this.preset==='tabs'||this.preset==='floating'?this.groups:(target?[target]:[]);
+    if(edge==='center'){
+      if(!target||!terminalLeaves(target).includes(id))return;
+      const withoutDragged=replaceTerminalLeaf(target,id,'');
+      const swapped=replaceTerminalLeaf(replaceTerminalLeaf(withoutDragged,neighbor,id),'',neighbor);
+      this.groups=existing.map(group=>group===target?swapped:group);
+    }else{
+      const allowed=new Set([...this.workspace.panels.keys()].filter(key=>key!==id));
+      const before=edge==='left'||edge==='top', axis=edge==='left'||edge==='right'?'columns':'rows';
+      const pair={axis,ratio:.5,first:before?id:neighbor,second:before?neighbor:id};
+      const rest=existing.map(group=>group===target?replaceTerminalLeaf(keepTerminalLeaves(group,allowed),neighbor,pair)
+        :keepTerminalLeaves(group,allowed)).filter(group=>group&&typeof group==='object');
+      this.groups=target?rest:[...rest,pair];
+    }
+    this.setPreset('tabs');
+    this.workspace.maximized=null;
+    this.workspace.focus(id,true,true);
   }
 
   show(node, tiled, floatingPanels=null) {
@@ -267,7 +289,10 @@ class TerminalLayout {
       const ratio=position/available;
       if (ratio===split.ratio)return;
       split.ratio=ratio;
-      this.preset='custom';
+      if(this.preset!=='tabs'){
+        this.groups=[this.tree];
+        this.setPreset('tabs');
+      }
       apply();
     };
     let drag=null, frame=0;
@@ -352,6 +377,10 @@ class TerminalLayout {
     const distance={left:x,right:1-x,top:y,bottom:1-y};
     const nearest=Object.keys(distance).reduce((closest,key)=>distance[key]<distance[closest]?key:closest);
     const edge=distance[nearest]>.27?'center':nearest;
+    if(edge==='center'&&!terminalLeaves(this.groupFor(panel.dataset.session)).includes(this.dragged)){
+      this.markDrop();
+      return;
+    }
     event.preventDefault();
     event.dataTransfer.dropEffect='move';
     this.markDrop(panel,edge);
@@ -364,17 +393,6 @@ class TerminalLayout {
     this.endDrag();
     if (!edge || !id || !this.workspace.panels.has(id) || !this.workspace.panels.has(neighbor))return;
     event.preventDefault();
-    if(edge==='center'){
-      const withoutDragged=replaceTerminalLeaf(this.tree,id,'');
-      this.tree=replaceTerminalLeaf(replaceTerminalLeaf(withoutDragged,neighbor,id),'',neighbor);
-    }else{
-      const before=edge==='left'||edge==='top';
-      const axis=edge==='left'||edge==='right'?'columns':'rows';
-      const tree=keepTerminalLeaves(this.tree,new Set([...this.workspace.panels.keys()].filter(key=>key!==id)));
-      this.tree=replaceTerminalLeaf(tree,neighbor,{axis,ratio:.5,first:before?id:neighbor,second:before?neighbor:id});
-    }
-    this.preset='custom';
-    this.workspace.tiled=true;
-    this.workspace.focus(id,true,true);
+    this.split(id,neighbor,edge);
   }
 }

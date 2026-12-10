@@ -114,7 +114,11 @@
 .split-control-icon::before { content:''; position:absolute; inset:0 50% 0 auto; border-left:1px solid currentColor; }
 .split-layout-menu .p-popover-content { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:8px; }
 .split-layout-menu .p-button[aria-pressed=true] { background:var(--primary-soft); }
-.split-layout-menu small { grid-column:1 / -1; padding:3px 5px; color:var(--muted); font-size:12px; }
+.split-peer-menu { width:min(310px,calc(100vw - 20px)); }
+.split-peer-menu .p-popover-content { display:grid; gap:10px; padding:12px; }
+.split-peer-menu .p-select { width:100%; min-width:0; }
+.split-peer-actions { display:flex; flex-wrap:wrap; gap:7px; }
+.split-peer-menu small { color:var(--muted); font-size:12px; }
 .has-aura .terminal-card { border-color:var(--terminal-line,#35465d); }
 .has-aura .terminal-card.focused { border-color:var(--primary); }
 .has-aura .terminal-heading { color:var(--terminal-ink,#f1f5fc); border-color:var(--terminal-line,#33445a); }

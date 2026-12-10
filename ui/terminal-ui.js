@@ -49,7 +49,7 @@ class TerminalPanel {
     heading.addEventListener('click',event=>{
       if (!event.target.closest('button') && !getSelection()?.toString()) this.workspace.focus(this.meta.id,true);
     });
-    $('.maximize-pane',heading).onclick=()=>this.workspace.toggleTiles(this.meta.id);
+    $('.maximize-pane',heading).onclick=()=>this.workspace.toggleMaximize(this.meta.id);
     const close = $('.close-pane', this.node);
     close.onclick = () => this.workspace.close(this.meta.id);
     close.setAttribute('aria-label', `关闭终端 ${ordinal} · ${meta.connectionName}`);
@@ -305,7 +305,7 @@ class TerminalWorkspace {
   constructor() {
     this.panels = new Map();
     this.selected = null;
-    this.tiled = true;
+    this.maximized = null;
     this.visible = false;
     this.splitLayout=new TerminalLayout(this);
     this.ordinals = new Map();
@@ -315,7 +315,7 @@ class TerminalWorkspace {
     try {
       const saved = JSON.parse(sessionStorage.getItem('terminalLayout'));
       this.selected = saved?.selected || saved?.slots?.[saved.focused] || null;
-      this.tiled = saved?.mode !== 'single';
+      this.maximized = saved?.maximized || (saved?.mode==='single'&&['columns','rows','custom','floating'].includes(saved?.preset)?this.selected:null);
       this.splitLayout.restore(saved);
       if(saved?.names&&typeof saved.names==='object') {
         this.names=new Map(Object.entries(saved.names).filter(([,name])=>
@@ -354,6 +354,7 @@ class TerminalWorkspace {
       }
     }
     if (!this.panels.has(this.selected)) this.selected=this.panels.keys().next().value || null;
+    if(this.maximized!==this.selected)this.maximized=null;
     this.layout();
     return true;
   }
@@ -367,7 +368,12 @@ class TerminalWorkspace {
 
   focus(id, withKeyboard=false, updateLayout=false) {
     if (!this.panels.has(id)) return;
-    if (this.selected!==id || updateLayout) { this.selected=id; message('#sidebar-notice'); this.layout(); }
+    if (this.selected!==id || updateLayout) {
+      if(this.maximized!==id)this.maximized=null;
+      this.selected=id;
+      message('#sidebar-notice');
+      this.layout();
+    }
     if (withKeyboard) {
       const panel=this.active();
       if (panel.node.isConnected) panel.node.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -375,17 +381,25 @@ class TerminalWorkspace {
     }
   }
 
-  toggleTiles(id=this.selected) {
-    if (this.panels.size<2 && this.splitLayout.preset!=='floating')return;
-    this.tiled=!this.tiled;
+  toggleMaximize(id=this.selected) {
+    if(!this.canMaximize(id))return;
+    this.maximized=this.maximized===id?null:id;
     this.focus(id,true,true);
   }
 
+  canMaximize(id=this.selected) {
+    return Boolean(id&&(this.splitLayout.preset==='floating'||this.splitLayout.groupFor(id)));
+  }
+
   setSplitLayout(preset) {
-    if (preset!=='single' && !terminalSplitPresets.includes(preset))return;
-    this.tiled=preset!=='single';
-    if (this.tiled)this.splitLayout.setPreset(preset);
+    if(!terminalSplitPresets.includes(preset))return;
+    this.maximized=null;
+    this.splitLayout.setPreset(preset);
     this.focus(this.selected,true,true);
+  }
+
+  splitWith(id,edge) {
+    if(edge==='right'||edge==='bottom')this.splitLayout.split(id,this.selected,edge);
   }
 
   beginSplitResize() {
@@ -513,17 +527,20 @@ class TerminalWorkspace {
   layout() {
     const root=$('#terminal-main');
     this.splitLayout.bind(root);
-    this.splitLayout.reconcile([...this.panels.keys()],this.selected);
-    const tiled=this.tiled && this.panels.size>1;
-    const floating=this.visible&&this.tiled&&this.splitLayout.preset==='floating'&&this.panels.size>0;
+    this.splitLayout.reconcile([...this.panels.keys()]);
     const activePanel=this.active();
+    const group=this.splitLayout.groupFor(this.selected);
+    const tiled=Boolean(group&&!this.maximized);
+    const floating=this.visible&&!this.maximized&&this.splitLayout.preset==='floating'&&Boolean(activePanel);
     const hadTerminalFocus=activePanel?.host.contains(document.activeElement);
-    const shown=!this.visible ? [] : tiled ? [...this.panels.values()] : [activePanel].filter(Boolean);
-    this.splitLayout.show(!shown.length?null:tiled?this.splitLayout.tree:this.selected,tiled,floating?shown:null);
+    let shown=[];
+    if(this.visible&&activePanel){
+      shown=floating?[...this.panels.values()]:tiled?terminalLeaves(group).map(id=>this.panels.get(id)):[activePanel];
+    }
+    this.splitLayout.show(!shown.length?null:tiled?group:this.selected,tiled,floating?shown:null);
     const toggle=$('#toggle-split');
-    toggle.disabled=this.panels.size<2;
-    toggle.setAttribute('aria-pressed',String(tiled));
-    toggle.textContent=tiled?'单窗口':'分屏';
+    toggle.disabled=!this.canMaximize();
+    toggle.textContent=this.maximized?'恢复布局':'最大化';
     $('#no-terminal-windows').hidden=this.panels.size>0;
     for(const panel of shown) {
       const active=panel===activePanel; panel.node.classList.toggle('focused',active);
@@ -532,9 +549,10 @@ class TerminalWorkspace {
       panel.heading.draggable=!floating&&this.panels.size>1;
       panel.corner.hidden=!floating;
       const maximize=$('.maximize-pane',panel.node);
-      maximize.hidden=this.panels.size<2&&this.splitLayout.preset!=='floating';
-      maximize.textContent=tiled||floating?'□':'❐';
-      maximize.title=maximize.ariaLabel=tiled||floating?'最大化此终端':this.splitLayout.preset==='floating'?'还原自由摆放':'还原分屏';
+      maximize.hidden=!this.canMaximize(panel.meta.id);
+      const zoomed=this.maximized===panel.meta.id;
+      maximize.textContent=zoomed?'❐':'□';
+      maximize.title=maximize.ariaLabel=zoomed?'恢复原布局':'最大化此终端';
       panel.mount();
     }
     if (hadTerminalFocus && activePanel.node.isConnected && !activePanel.host.contains(document.activeElement)) {
@@ -546,9 +564,9 @@ class TerminalWorkspace {
   }
 
   persist() {
-    const {preset,tree}=this.splitLayout;
-    sessionStorage.setItem('terminalLayout',JSON.stringify({selected:this.selected,mode:this.tiled?'split':'single',
-      preset,tree:preset==='custom'?tree:undefined,positions:Object.fromEntries(this.splitLayout.positions),
+    const {preset,groups,positions}=this.splitLayout;
+    sessionStorage.setItem('terminalLayout',JSON.stringify({selected:this.selected,maximized:this.maximized,
+      preset,groups,positions:Object.fromEntries(positions),
       dismissed:[...this.dismissed],ordinals:Object.fromEntries(this.ordinals),names:Object.fromEntries(this.names)}));
   }
 }

@@ -20,16 +20,26 @@ const props=defineProps({
   operations:{type:HTMLElement,required:true},
 });
 const state=shallowRef(null);
-const settings=ref(null), splitMenu=ref(null);
+const settings=ref(null), splitMenu=ref(null), layoutMenu=ref(null), splitPeer=ref(null);
 const splitLayouts=[
+  {value:'tabs',label:'标签视图'},
   {value:'auto',label:'自动平铺'},
-  {value:'columns',label:'左右分屏'},
-  {value:'rows',label:'上下分屏'},
-  {value:'single',label:'单窗口'},
+  {value:'columns',label:'全部左右平铺'},
+  {value:'rows',label:'全部上下平铺'},
   {value:'floating',label:'自由摆放'},
 ];
-function pickSplit(value) {
+function openSplit(event) {
+  const peers=state.value?.otherTerminals||[];
+  if(!peers.some(peer=>peer.id===splitPeer.value))splitPeer.value=peers[0]?.id;
+  splitMenu.value.toggle(event);
+}
+function splitInto(edge) {
+  if(!splitPeer.value)return;
   splitMenu.value.hide();
+  props.controls.splitWith(splitPeer.value,edge);
+}
+function pickLayout(value) {
+  layoutMenu.value.hide();
   props.controls.setSplitLayout(value);
 }
 const layoutStorage='ssh-workbench.layout.v1';
@@ -349,21 +359,30 @@ onBeforeUnmount(()=>{
       <div class="aura-panel aura-terminals">
         <div class="aura-terminal-toolbar">
           <div ref="tabsDock" class="aura-terminal-tabs"></div>
-          <Button label="重命名" size="small" severity="secondary" text :disabled="!state?.terminalId"
-                  @click="controls.requestRenameTerminal()" />
-          <Button :label="state?.splitLayout==='floating'?'恢复平铺':'自由摆放'" size="small"
-                  :severity="state?.splitLayout==='floating'?'primary':'secondary'" text
-                  :aria-pressed="state?.splitLayout==='floating'" :disabled="!state?.terminalCount"
-                  @click="controls.setSplitLayout(state?.splitLayout==='floating'?'auto':'floating')" />
           <Button label="分屏" size="small" severity="secondary" text aria-haspopup="dialog"
-                  :disabled="!state?.terminalCount" @click="splitMenu.toggle($event)">
+                  :disabled="!state?.otherTerminals?.length" @click="openSplit">
             <span class="split-control-icon" aria-hidden="true"></span><span>分屏</span>
           </Button>
-          <Popover ref="splitMenu" class="split-layout-menu" aria-label="终端分屏布局">
+          <Button :label="state?.terminalMaximized?'恢复布局':'最大化'" size="small" severity="secondary" text
+                  :disabled="!state?.canMaximizeTerminal" @click="controls.toggleMaximizeTerminal()" />
+          <Button label="更多" size="small" severity="secondary" text aria-label="更多终端操作" aria-haspopup="dialog"
+                  :disabled="!state?.terminalId" @click="layoutMenu.toggle($event)" />
+          <Popover ref="splitMenu" class="split-peer-menu" aria-label="选择分屏终端">
+            <label id="split-peer-label">与当前终端分屏</label>
+            <Select v-model="splitPeer" :options="state?.otherTerminals||[]" optionLabel="label" optionValue="id"
+                    aria-labelledby="split-peer-label" appendTo="self" size="small" :disabled="!state?.otherTerminals?.length" />
+            <div class="split-peer-actions">
+              <Button label="向右分屏" size="small" severity="secondary" outlined :disabled="!splitPeer" @click="splitInto('right')" />
+              <Button label="向下分屏" size="small" severity="secondary" outlined :disabled="!splitPeer" @click="splitInto('bottom')" />
+            </div>
+            <small>也可以把终端标签拖到窗格边缘。</small>
+          </Popover>
+          <Popover ref="layoutMenu" class="split-layout-menu" aria-label="更多终端操作">
             <Button v-for="layout in splitLayouts" :key="layout.value" :label="layout.label" size="small"
                     :severity="state?.splitLayout===layout.value?'primary':'secondary'" text
-                    :aria-pressed="state?.splitLayout===layout.value" @click="pickSplit(layout.value)" />
-            <small>平铺时拖动标题栏可换位或分屏。自由摆放时拖动标题栏移动，拖右下角缩放。</small>
+                    :aria-pressed="state?.splitLayout===layout.value" @click="pickLayout(layout.value)" />
+            <Button label="重命名终端" size="small" severity="secondary" text
+                    @click="layoutMenu.hide();controls.requestRenameTerminal()" />
           </Popover>
         </div>
         <div class="aura-terminal-body" ref="terminalDock"></div>
