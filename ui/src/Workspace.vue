@@ -26,6 +26,7 @@ const splitLayouts=[
   {value:'columns',label:'左右分屏'},
   {value:'rows',label:'上下分屏'},
   {value:'single',label:'单窗口'},
+  {value:'floating',label:'自由摆放'},
 ];
 function pickSplit(value) {
   splitMenu.value.hide();
@@ -350,15 +351,19 @@ onBeforeUnmount(()=>{
           <div ref="tabsDock" class="aura-terminal-tabs"></div>
           <Button label="重命名" size="small" severity="secondary" text :disabled="!state?.terminalId"
                   @click="controls.requestRenameTerminal()" />
+          <Button :label="state?.splitLayout==='floating'?'恢复平铺':'自由摆放'" size="small"
+                  :severity="state?.splitLayout==='floating'?'primary':'secondary'" text
+                  :aria-pressed="state?.splitLayout==='floating'" :disabled="!state?.terminalCount"
+                  @click="controls.setSplitLayout(state?.splitLayout==='floating'?'auto':'floating')" />
           <Button label="分屏" size="small" severity="secondary" text aria-haspopup="dialog"
-                  :disabled="!state||state.terminalCount<2" @click="splitMenu.toggle($event)">
+                  :disabled="!state?.terminalCount" @click="splitMenu.toggle($event)">
             <span class="split-control-icon" aria-hidden="true"></span><span>分屏</span>
           </Button>
           <Popover ref="splitMenu" class="split-layout-menu" aria-label="终端分屏布局">
             <Button v-for="layout in splitLayouts" :key="layout.value" :label="layout.label" size="small"
                     :severity="state?.splitLayout===layout.value?'primary':'secondary'" text
                     :aria-pressed="state?.splitLayout===layout.value" @click="pickSplit(layout.value)" />
-            <small>拖动终端标签到另一窗格的边缘。</small>
+            <small>平铺时拖动标题栏可换位或分屏。自由摆放时拖动标题栏移动，拖右下角缩放。</small>
           </Popover>
         </div>
         <div class="aura-terminal-body" ref="terminalDock"></div>

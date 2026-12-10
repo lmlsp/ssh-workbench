@@ -50,7 +50,19 @@
 .terminal-heading :is(.focus-pane,.maximize-pane,.close-pane):hover { color:#fff; background:#2b3e59; border-color:#8ba1be; }
 .selected-pane { font-size:.73rem; font-weight:650; color:#cbdfff; }
 .xterm-host { flex:1; min-height:72px; background:var(--terminal); padding:8px 9px 8px 10px; }
-.tiled .run-info { max-height:min(40%,155px); overflow:auto; }
+.terminal-panes:is(.tiled,.floating) .run-info { max-height:min(40%,155px); overflow:auto; }
+.terminal-heading[draggable=true],.floating .terminal-heading { cursor:grab; user-select:none; }
+.floating .terminal-heading { touch-action:none; }
+.floating .terminal-heading:active { cursor:grabbing; }
+.terminal-panes.floating { display:block; position:relative; isolation:isolate; overflow:hidden; }
+.terminal-panes.floating > .terminal-card {
+  position:absolute; left:var(--float-x,0px); top:var(--float-y,0px);
+  width:var(--float-width,100%); height:var(--float-height,100%);
+  box-shadow:0 5px 16px #0005;
+}
+.terminal-panes.floating > .terminal-card.focused { z-index:1; }
+.terminal-resize-corner { position:absolute; right:0; bottom:0; width:20px; height:20px; cursor:nwse-resize; touch-action:none; color:var(--terminal-muted,#b9c8dc); }
+.terminal-resize-corner::after { content:''; position:absolute; right:5px; bottom:5px; width:8px; height:8px; border:1px solid currentColor; border-width:0 1px 1px 0; }
 .terminal-card[data-drop-edge]::after {
   content:''; position:absolute; z-index:2; pointer-events:none; inset:var(--drop-area);
   border:2px solid var(--primary); border-radius:6px;
@@ -60,6 +72,7 @@
 .terminal-card[data-drop-edge=right] { --drop-area:1px 1px 1px 72%; }
 .terminal-card[data-drop-edge=top] { --drop-area:1px 1px 72% 1px; }
 .terminal-card[data-drop-edge=bottom] { --drop-area:72% 1px 1px 1px; }
+.terminal-card[data-drop-edge=center] { --drop-area:3px; }
 .xterm-mount,.xterm-mount > .xterm { width:100%; height:100%; }
 .xterm-mount .xterm-viewport { scrollbar-width:thin; scrollbar-color:#6c83a0 var(--terminal); scrollbar-gutter:stable; }
 .terminal-card button:focus-visible { outline-color:#a9c9ff; outline-offset:2px; }

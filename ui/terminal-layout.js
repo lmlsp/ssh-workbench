@@ -1,6 +1,6 @@
 'use strict';
 
-const terminalSplitPresets = ['auto', 'columns', 'rows'];
+const terminalSplitPresets = ['auto', 'columns', 'rows', 'floating'];
 const terminalPaneMinimum = { width: 244, height: 194 };
 const terminalDividerSize = 8;
 
@@ -53,11 +53,17 @@ class TerminalLayout {
   constructor(workspace) {
     this.workspace=workspace;
     this.preset='auto';
+    this.positions=new Map();
   }
 
   restore(saved) {
     this.tree=parseTerminalTree(saved?.tree);
-    this.preset=this.tree?'custom':terminalSplitPresets.includes(saved?.preset)?saved.preset:'auto';
+    this.preset=terminalSplitPresets.includes(saved?.preset)?saved.preset:this.tree?'custom':'auto';
+    if(saved?.positions&&typeof saved.positions==='object'){
+      for(const [id,rect] of Object.entries(saved.positions)){
+        if(rect&&['x','y','width','height'].every(key=>Number.isFinite(rect[key])))this.positions.set(id,rect);
+      }
+    }
   }
 
   bind(root) {
@@ -72,6 +78,10 @@ class TerminalLayout {
       }
     });
     this.widthObserver.observe(root.parentElement);
+    this.sizeObserver=new ResizeObserver(()=>{
+      if(this.floatingPanels)this.positionFloatingPanels();
+    });
+    this.sizeObserver.observe(root);
     root.addEventListener('dragover',event=>this.dragOver(event));
     root.addEventListener('dragleave',event=>{
       if (!(event.relatedTarget instanceof Node) || !root.contains(event.relatedTarget)) this.markDrop();
@@ -85,9 +95,12 @@ class TerminalLayout {
   }
 
   reconcile(ids, selected) {
+    const idsSet=new Set(ids);
+    for(const id of this.positions.keys())if(!idsSet.has(id))this.positions.delete(id);
+    if(this.preset==='floating')return;
     const previous=this.tree;
     if (this.preset==='custom') {
-      let tree=keepTerminalLeaves(previous,new Set(ids));
+      let tree=keepTerminalLeaves(previous,idsSet);
       const leaves=new Set(terminalLeaves(tree));
       for (const id of ids) {
         if (leaves.has(id))continue;
@@ -110,9 +123,29 @@ class TerminalLayout {
     } else this.tree=splitTerminalLeaves(ids,this.preset==='columns'?'columns':'rows');
   }
 
-  show(node, tiled) {
+  show(node, tiled, floatingPanels=null) {
     const root=this.root;
-    root.classList.toggle('tiled',tiled);
+    root.classList.toggle('tiled',tiled&&!floatingPanels);
+    root.classList.toggle('floating',Boolean(floatingPanels));
+    if(floatingPanels){
+      const key=floatingPanels.map(panel=>panel.meta.id).join(',');
+      if(!this.floatingPanels||key!==this.rendered){
+        this.finishResize?.();
+        this.finishFloat();
+        this.rendered=key;
+        this.floatingPanels=floatingPanels;
+        root.style.setProperty('--layout-min-width','0px');
+        root.style.setProperty('--layout-min-height','400px');
+        root.replaceChildren(...floatingPanels.map(panel=>panel.node));
+      }
+      this.positionFloatingPanels();
+      return;
+    }
+    if(this.floatingPanels){
+      this.finishFloat();
+      this.floatingPanels=null;
+      this.rendered=undefined;
+    }
     if (node===this.rendered)return;
     this.finishResize?.();
     this.rendered=node;
@@ -120,6 +153,79 @@ class TerminalLayout {
     root.style.setProperty('--layout-min-width', tiled&&view?`${view.width}px`:'0px');
     root.style.setProperty('--layout-min-height', view?`${view.height}px`:'0px');
     root.replaceChildren(...(view?[view.element]:[]));
+  }
+
+  positionFloatingPanels() {
+    const width=this.root.clientWidth,height=this.root.clientHeight;
+    if(!width||!height)return;
+    const columns=width>=2*terminalPaneMinimum.width+12?2:1;
+    const defaultWidth=Math.min(620,Math.floor((width-12*(columns+1))/columns));
+    const defaultHeight=Math.min(440,Math.floor(height*.68));
+    for(const [index,panel] of this.floatingPanels.entries()){
+      const id=panel.meta.id;
+      if(!this.positions.has(id)){
+        this.positions.set(id,{x:12+(index%columns)*(defaultWidth+12),
+          y:12+Math.floor(index/columns)*36,width:defaultWidth,height:defaultHeight});
+      }
+      const rect=this.fitFloatingRect(this.positions.get(id));
+      for(const key of ['x','y','width','height'])panel.node.style.setProperty('--float-'+key,rect[key]+'px');
+    }
+  }
+
+  fitFloatingRect(rect) {
+    const bounds=this.root;
+    const width=Math.min(bounds.clientWidth,Math.max(terminalPaneMinimum.width,rect.width));
+    const height=Math.min(bounds.clientHeight,Math.max(terminalPaneMinimum.height,rect.height));
+    return {width,height,x:Math.min(bounds.clientWidth-width,Math.max(0,rect.x)),
+                        y:Math.min(bounds.clientHeight-height,Math.max(0,rect.y))};
+  }
+
+  bindPanel(panel, heading, corner) {
+    for(const [handle,resize] of [[heading,false],[corner,true]]){
+      handle.onpointerdown=event=>{
+        if(!this.floatingPanels||!event.isPrimary||event.button!==0||(!resize&&event.target.closest('button')))return;
+        const id=panel.meta.id;
+        const rect=this.fitFloatingRect(this.positions.get(id));
+        event.preventDefault();
+        this.workspace.focus(id);
+        handle.setPointerCapture(event.pointerId);
+        this.floatDrag={id,rect,resize,handle,pointer:event.pointerId,x:event.clientX,y:event.clientY};
+        if(resize)this.workspace.beginSplitResize();
+      };
+      handle.onpointermove=event=>{
+        if(this.floatDrag?.pointer!==event.pointerId)return;
+        this.floatDrag.latest=event;
+        if(!this.floatFrame)this.floatFrame=requestAnimationFrame(()=>this.moveFloat());
+      };
+      handle.onpointerup=event=>this.finishFloat(event);
+      handle.onpointercancel=handle.onlostpointercapture=event=>this.finishFloat(event);
+    }
+  }
+
+  moveFloat() {
+    this.floatFrame=0;
+    const drag=this.floatDrag;
+    if(!drag?.latest)return;
+    const {rect,latest}=drag;
+    const dx=latest.clientX-drag.x,dy=latest.clientY-drag.y;
+    const adjusted=drag.resize
+      ?{...rect,width:Math.min(rect.width+dx,this.root.clientWidth-rect.x),
+                height:Math.min(rect.height+dy,this.root.clientHeight-rect.y)}
+      :{...rect,x:rect.x+dx,y:rect.y+dy};
+    this.positions.set(drag.id,this.fitFloatingRect(adjusted));
+    this.positionFloatingPanels();
+  }
+
+  finishFloat(event) {
+    const drag=this.floatDrag;
+    if(!drag||(event&&event.pointerId!==drag.pointer))return;
+    if(event?.type==='pointerup')drag.latest=event;
+    cancelAnimationFrame(this.floatFrame);
+    this.moveFloat();
+    this.floatDrag=null;
+    if(drag.handle.hasPointerCapture(drag.pointer))drag.handle.releasePointerCapture(drag.pointer);
+    if(drag.resize)this.workspace.endSplitResize();
+    else this.workspace.layoutChanged();
   }
 
   createView(node) {
@@ -215,7 +321,7 @@ class TerminalLayout {
   }
 
   startDrag(event,id) {
-    if (this.workspace.panels.size<2) {
+    if (this.floatingPanels||this.workspace.panels.size<2) {
       event.preventDefault();
       return;
     }
@@ -244,11 +350,8 @@ class TerminalLayout {
     const {left,top,width,height}=panel.getBoundingClientRect();
     const x=(event.clientX-left)/width,y=(event.clientY-top)/height;
     const distance={left:x,right:1-x,top:y,bottom:1-y};
-    const edge=Object.keys(distance).reduce((nearest,key)=>distance[key]<distance[nearest]?key:nearest);
-    if (distance[edge]>.27) {
-      this.markDrop();
-      return;
-    }
+    const nearest=Object.keys(distance).reduce((closest,key)=>distance[key]<distance[closest]?key:closest);
+    const edge=distance[nearest]>.27?'center':nearest;
     event.preventDefault();
     event.dataTransfer.dropEffect='move';
     this.markDrop(panel,edge);
@@ -261,10 +364,15 @@ class TerminalLayout {
     this.endDrag();
     if (!edge || !id || !this.workspace.panels.has(id) || !this.workspace.panels.has(neighbor))return;
     event.preventDefault();
-    const before=edge==='left'||edge==='top';
-    const axis=edge==='left'||edge==='right'?'columns':'rows';
-    const tree=keepTerminalLeaves(this.tree,new Set([...this.workspace.panels.keys()].filter(key=>key!==id)));
-    this.tree=replaceTerminalLeaf(tree,neighbor,{axis,ratio:.5,first:before?id:neighbor,second:before?neighbor:id});
+    if(edge==='center'){
+      const withoutDragged=replaceTerminalLeaf(this.tree,id,'');
+      this.tree=replaceTerminalLeaf(replaceTerminalLeaf(withoutDragged,neighbor,id),'',neighbor);
+    }else{
+      const before=edge==='left'||edge==='top';
+      const axis=edge==='left'||edge==='right'?'columns':'rows';
+      const tree=keepTerminalLeaves(this.tree,new Set([...this.workspace.panels.keys()].filter(key=>key!==id)));
+      this.tree=replaceTerminalLeaf(tree,neighbor,{axis,ratio:.5,first:before?id:neighbor,second:before?neighbor:id});
+    }
     this.preset='custom';
     this.workspace.tiled=true;
     this.workspace.focus(id,true,true);

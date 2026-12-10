@@ -38,6 +38,14 @@ class TerminalPanel {
     $('.term-name', this.node).textContent = this.connectionName;
     $('.focus-pane', this.node).onclick = () => this.workspace.focus(this.meta.id, true);
     const heading=$('.terminal-heading',this.node);
+    this.heading=heading;
+    this.corner=$('.terminal-resize-corner',this.node);
+    this.workspace.splitLayout.bindPanel(this,heading,this.corner);
+    heading.ondragstart=event=>{
+      if(event.target.closest('button')){event.preventDefault();return;}
+      this.workspace.splitLayout.startDrag(event,this.meta.id);
+    };
+    heading.ondragend=()=>this.workspace.splitLayout.endDrag();
     heading.addEventListener('click',event=>{
       if (!event.target.closest('button') && !getSelection()?.toString()) this.workspace.focus(this.meta.id,true);
     });
@@ -368,7 +376,7 @@ class TerminalWorkspace {
   }
 
   toggleTiles(id=this.selected) {
-    if (this.panels.size<2)return;
+    if (this.panels.size<2 && this.splitLayout.preset!=='floating')return;
     this.tiled=!this.tiled;
     this.focus(id,true,true);
   }
@@ -507,10 +515,11 @@ class TerminalWorkspace {
     this.splitLayout.bind(root);
     this.splitLayout.reconcile([...this.panels.keys()],this.selected);
     const tiled=this.tiled && this.panels.size>1;
+    const floating=this.visible&&this.tiled&&this.splitLayout.preset==='floating'&&this.panels.size>0;
     const activePanel=this.active();
     const hadTerminalFocus=activePanel?.host.contains(document.activeElement);
     const shown=!this.visible ? [] : tiled ? [...this.panels.values()] : [activePanel].filter(Boolean);
-    this.splitLayout.show(!shown.length?null:tiled?this.splitLayout.tree:this.selected,tiled);
+    this.splitLayout.show(!shown.length?null:tiled?this.splitLayout.tree:this.selected,tiled,floating?shown:null);
     const toggle=$('#toggle-split');
     toggle.disabled=this.panels.size<2;
     toggle.setAttribute('aria-pressed',String(tiled));
@@ -520,10 +529,12 @@ class TerminalWorkspace {
       const active=panel===activePanel; panel.node.classList.toggle('focused',active);
       $('.focus-pane',panel.node).hidden=!tiled||active;
       $('.selected-pane',panel.node).hidden=!active;
+      panel.heading.draggable=!floating&&this.panels.size>1;
+      panel.corner.hidden=!floating;
       const maximize=$('.maximize-pane',panel.node);
-      maximize.hidden=this.panels.size<2;
-      maximize.textContent=tiled?'□':'❐';
-      maximize.title=maximize.ariaLabel=tiled?'最大化此终端':'还原分屏';
+      maximize.hidden=this.panels.size<2&&this.splitLayout.preset!=='floating';
+      maximize.textContent=tiled||floating?'□':'❐';
+      maximize.title=maximize.ariaLabel=tiled||floating?'最大化此终端':this.splitLayout.preset==='floating'?'还原自由摆放':'还原分屏';
       panel.mount();
     }
     if (hadTerminalFocus && activePanel.node.isConnected && !activePanel.host.contains(document.activeElement)) {
@@ -537,7 +548,7 @@ class TerminalWorkspace {
   persist() {
     const {preset,tree}=this.splitLayout;
     sessionStorage.setItem('terminalLayout',JSON.stringify({selected:this.selected,mode:this.tiled?'split':'single',
-      preset,tree:preset==='custom'?tree:undefined,
+      preset,tree:preset==='custom'?tree:undefined,positions:Object.fromEntries(this.splitLayout.positions),
       dismissed:[...this.dismissed],ordinals:Object.fromEntries(this.ordinals),names:Object.fromEntries(this.names)}));
   }
 }
