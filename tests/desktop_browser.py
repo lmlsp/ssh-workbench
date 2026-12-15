@@ -3,6 +3,7 @@ import base64
 import json
 import mimetypes
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
@@ -24,7 +25,7 @@ ASSETS={'/':UI/'ssh.html','/vendor/workspace.js':UI/'dist/workspace.js','/vendor
         '/vendor/xterm.js':UI/'node_modules/@xterm/xterm/lib/xterm.js','/vendor/xterm.css':UI/'node_modules/@xterm/xterm/css/xterm.css',
         '/vendor/fit.js':UI/'node_modules/@xterm/addon-fit/lib/addon-fit.js',
         **{f'/{name}':UI/name for name in ('style.css','ssh.css','ssh.js','terminal-ui.js','terminal-layout.js')}}
-def fake(t):
+def fake(t, responses=None):
  state={'open':False,'nav':[],'errors':[]}
  def route(r):
   u=urlsplit(r.request.url);p=u.path
@@ -39,12 +40,15 @@ def fake(t):
   if endpoint=='login':state['open']=True;return r.fulfill(json={})
   if endpoint=='logout':state['open']=False;return r.fulfill(json={})
   if not state['open']:return r.fulfill(status=401,json={'error':'Fixture signed out'})
+  for key,value in (responses or {}).items():
+   if endpoint==key or endpoint.startswith(key+'?'):return r.fulfill(json=value)
   if endpoint=='state':return r.fulfill(json={'connections':[CONNECTION],'servers':[SERVER],'commands':[COMMAND],'flows':[FLOW]})
   if endpoint=='terminals':return r.fulfill(json=[{'id':x,'connection':'test-login','connectionName':'Fixture '+str(i),'closed':False} for i,x in enumerate(IDS,1)])
   if endpoint=='terminal-events':
    data=r.request.post_data_json
-   try:t.wait_for_timeout(130)
-   except Exception:return
+   # Throttle the fixture's otherwise immediate long-poll response without
+   # re-entering Playwright's event loop from within a route callback.
+   time.sleep(0.05)
    packets=[{'id':row['id'],'revision':1,'ready':True,'closed':False,'endpoint':CONNECTION,
        'context':{'user':'fixture','directory':'/sample'},'history':[{'id':'sample','script':'synthetic history line'}],
        'text':base64.b64encode(b'Synthetic output only\r\n').decode() if row['after']<1 else ''} for row in data['terminals']]
@@ -109,6 +113,7 @@ def run(t,w):
   l('#workspace:not([data-fullscreen])').wait_for()
   ext.get_by_role('button',name='Return this window’s sessions').click()
   assert not ext.count()
+ t.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
  if not l('#aura-connections').is_visible():l('#expand-connections').click()
  l('#aura-connections').get_by_role('tab',name='Files').click()
  l('#aura-connections').get_by_text('portal.log',exact=True).wait_for()

@@ -3,11 +3,12 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import Button from 'primevue/button';
 import Tag from 'primevue/tag';
 
-const props=defineProps({
+const props=defineProps({language:{type:String,default:'zh-CN'},
   controls:{type:Object,required:true},
   visible:{type:Boolean,default:false},
 });
 const servers=ref([]), loading=ref(false), error=ref('');
+const t=(zh,en)=>props.language==='en-US'?en:zh;
 const onlineCount=computed(()=>servers.value.filter(server=>server.status==='online').length);
 const pendingCount=computed(()=>servers.value.filter(server=>server.refreshing).length);
 const failedCount=computed(()=>servers.value.filter(server=>!['online','unsupported','loading','idle','waiting'].includes(server.status)).length);
@@ -98,9 +99,9 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
 </script>
 
 <template>
-  <section class="aura-monitor" aria-label="服务器监控">
+  <section class="aura-monitor" :aria-label="t('服务器监控','Server monitoring')">
     <header class="aura-monitor-heading">
-      <div><strong>服务器监控</strong><small>{{ servers.length }} 台服务器 · 已连接自动采集</small></div>
+      <div><strong>{{ t('服务器监控','Server monitoring') }}</strong><small>{{ servers.length }} 台服务器 · 已连接自动采集</small></div>
       <Button label="刷新已连接" size="small" severity="secondary" text :loading="loading" @click="refresh(false)" />
     </header>
     <div v-if="!error" class="aura-monitor-summary" aria-live="polite">

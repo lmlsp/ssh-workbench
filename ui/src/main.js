@@ -18,6 +18,21 @@ function mountWorkspace() {
   const empty = document.querySelector('#terminal-empty');
 
   window.workbenchDesktop=installDesktop(controls);
+  const stage=document.getElementById('workspace');
+  const modalHomes=new Map([...document.querySelectorAll('body > dialog')].map(dialog=>{
+    const anchor=document.createComment('WorkBench dialog home');
+    dialog.before(anchor);return [dialog,anchor];
+  }));
+  document.addEventListener('fullscreenchange',()=>{
+    for(const [dialog,anchor] of modalHomes){
+      const place=()=>{
+        if(document.fullscreenElement===stage)stage.append(dialog);
+        else anchor.after(dialog);
+      };
+      if(dialog.open)dialog.addEventListener('close',place,{once:true});
+      else place();
+    }
+  });
   applyWorkspace();
   createApp(Workspace, { controls, terminals, tabs, operations }).use(PrimeVue, {
     ripple: false,

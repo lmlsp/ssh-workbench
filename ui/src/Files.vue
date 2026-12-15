@@ -6,7 +6,8 @@ import InputText from 'primevue/inputtext';
 import ProgressBar from 'primevue/progressbar';
 import Select from 'primevue/select';
 
-const props=defineProps({ state:Object, visible:Boolean, controls:{type:Object,required:true} });
+const props=defineProps({language:{type:String,default:'zh-CN'},overlayHost:{type:String,default:'body'}, state:Object, visible:Boolean, controls:{type:Object,required:true} });
+const t=(zh,en)=>props.language==='en-US'?en:zh;
 const folders=reactive(new Map());
 const locations=new Map();
 const jobs=reactive(new Map());
@@ -290,14 +291,14 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-  <section v-if="visible" class="aura-files" aria-label="远程文件">
+  <section v-if="visible" class="aura-files" :aria-label="t('远程文件','Remote files')">
     <div v-if="fileBlock" class="file-availability" role="status">
       <strong>{{ fileBlock.title }}</strong>
       <p v-if="fileBlock.detail">{{ fileBlock.detail }}</p>
-      <Button v-if="fileBlock.leave" label="退出自动化" size="small" severity="secondary" outlined
+      <Button v-if="fileBlock.leave" :label="t('退出自动化','Leave workflow')" size="small" severity="secondary" outlined
               :loading="recovering" @click="leaveAutomation"/>
       <Select v-if="state?.otherTerminals?.length" :modelValue="null" :options="state.otherTerminals"
-              optionLabel="label" optionValue="id" placeholder="切换终端" aria-label="切换终端"
+              optionLabel="label" optionValue="id" :placeholder="t('切换终端','Switch terminal')" :aria-label="t('切换终端','Switch terminal')"
               size="small" @update:modelValue="controls.focusTerminal($event)" />
     </div>
     <p v-if="apiError||folder?.error" class="file-error" role="alert">{{ apiError||folder.error }}</p>
@@ -306,15 +307,15 @@ onBeforeUnmount(()=>{
         <strong>{{ state.terminalName }} <span>· {{ state.user }}</span></strong>
         <button class="terminal-directory" :disabled="!canBrowse" :title="state.directory"
                 @click="browse(state.directory)">
-          <span>终端目录</span>
+          <span>{{ t('终端目录','Terminal directory') }}</span>
           <code>{{ state.directory }}</code>
         </button>
       </div>
       <form class="file-path" @submit.prevent="browse(pathInput)">
-        <InputText v-model="pathInput" size="small" aria-label="服务器目录路径" placeholder="输入目录路径" spellcheck="false"/>
-        <Button type="submit" label="前往" size="small" severity="secondary" outlined :disabled="!canBrowse||!pathInput"/>
+        <InputText v-model="pathInput" size="small" :aria-label="t('服务器目录路径','Server directory path')" :placeholder="t('输入目录路径','Enter directory path')" spellcheck="false"/>
+        <Button type="submit" :label="t('前往','Go')" size="small" severity="secondary" outlined :disabled="!canBrowse||!pathInput"/>
       </form>
-      <nav v-if="folder?.directory" ref="breadcrumbNav" class="file-breadcrumbs" aria-label="当前目录">
+      <nav v-if="folder?.directory" ref="breadcrumbNav" class="file-breadcrumbs" :aria-label="t('当前目录','Current directory')">
         <template v-for="(part,index) in breadcrumbs" :key="part.path">
           <span v-if="index>1" aria-hidden="true">/</span>
           <button :disabled="!canBrowse" :title="part.path" :aria-current="index===breadcrumbs.length-1?'location':undefined"
@@ -322,20 +323,20 @@ onBeforeUnmount(()=>{
         </template>
       </nav>
       <div class="file-navigation">
-        <Button label="上一级" size="small" severity="secondary" text :disabled="!canBrowse||breadcrumbs.length<2"
+        <Button :label="t('上一级','Parent')" size="small" severity="secondary" text :disabled="!canBrowse||breadcrumbs.length<2"
                 @click="browse(breadcrumbs.at(-2).path)"/>
-        <Button label="home目录" size="small" severity="secondary" text :disabled="!canBrowse||!folder?.home"
+        <Button :label="t('home目录','Home')" size="small" severity="secondary" text :disabled="!canBrowse||!folder?.home"
                 @click="browse(folder.home)"/>
-        <Button label="刷新" size="small" severity="secondary" text :disabled="!canBrowse"
+        <Button :label="t('刷新','Refresh')" size="small" severity="secondary" text :disabled="!canBrowse"
                 @click="browse(folder?.directory||state.directory)"/>
-        <label class="file-hidden-toggle"><input v-model="showHidden" type="checkbox">显示隐藏文件</label>
+        <label class="file-hidden-toggle"><input v-model="showHidden" type="checkbox">{{ t('显示隐藏文件','Show hidden files') }}</label>
       </div>
       <div class="file-actions">
-        <Button label="上传文件" size="small" :disabled="!canTransfer" @click="openPicker"/>
+        <Button :label="t('上传文件','Upload file')" size="small" :disabled="!canTransfer" @click="openPicker"/>
         <input ref="fileInput" type="file" hidden @change="chooseFile">
-        <Button label="新建文件夹" size="small" severity="secondary" outlined :disabled="!canTransfer" @click="createFolder"/>
+        <Button :label="t('新建文件夹','New folder')" size="small" severity="secondary" outlined :disabled="!canTransfer" @click="createFolder"/>
       </div>
-      <ul v-if="visibleEntries.length" class="file-list" aria-label="目录内容">
+      <ul v-if="visibleEntries.length" class="file-list" :aria-label="t('目录内容','Directory contents')">
         <li v-for="entry in visibleEntries" :key="entry.name">
           <button v-if="entry.kind==='directory'" class="file-item folder-item" :disabled="!canBrowse" :title="entry.name"
                   @click="browse(pathFor(folder.directory,entry.name))">
@@ -345,25 +346,25 @@ onBeforeUnmount(()=>{
             <span class="file-mark" aria-hidden="true"></span>
             <span class="file-name">{{ entry.name }}</span>
             <span v-if="entry.kind==='file'" class="file-size">{{ bytes(entry.size) }}</span>
-            <Button v-if="entry.kind==='file'" label="下载" size="small" severity="secondary" text
-                    :aria-label="'下载 '+entry.name" :disabled="!canTransfer" @click="download(entry)"/>
+            <Button v-if="entry.kind==='file'" :label="t('下载','Download')" size="small" severity="secondary" text
+                    :aria-label="t('下载 ','Download ')+entry.name" :disabled="!canTransfer" @click="download(entry)"/>
           </div>
         </li>
       </ul>
-      <p v-else-if="folder?.directory&&!folder.loading" class="aura-empty">{{ folder.entries.length?'此目录仅含隐藏项目。':'这个目录是空的。' }}</p>
+      <p v-else-if="folder?.directory&&!folder.loading" class="aura-empty">{{ folder.entries.length?t('此目录仅含隐藏项目。','This directory contains only hidden entries.'):t('这个目录是空的。','This directory is empty.') }}</p>
     </template>
   </section>
 
   <Teleport defer to="#aura-transfers">
-    <section class="file-dock" aria-label="文件传输">
-      <Button class="file-dock-toggle" label="传输" size="small" severity="secondary" text
+    <section class="file-dock" :aria-label="t('文件传输','File transfers')">
+      <Button class="file-dock-toggle" :label="t('传输','Transfers')" size="small" severity="secondary" text
               :aria-expanded="transferPanel" aria-controls="file-jobs"
               @click="transferPanel=!transferPanel">
         <span aria-hidden="true">{{ transferPanel?'⌄':'›' }}</span>
-        <span>传输</span><span v-if="activeCount" class="transfer-count">{{ activeCount }}</span>
+        <span>{{ t('传输','Transfers') }}</span><span v-if="activeCount" class="transfer-count">{{ activeCount }}</span>
       </Button>
       <div v-show="transferPanel" id="file-jobs" class="file-jobs">
-        <p v-if="!jobs.size" class="aura-empty">上传或下载时，可以在这里查看进度。</p>
+        <p v-if="!jobs.size" class="aura-empty">{{ t('上传或下载时，可以在这里查看进度。','Uploads and downloads appear here.') }}</p>
         <article v-for="job in [...jobs.values()].reverse()" :key="job.id" class="file-job">
           <div class="file-job-details">
             <strong :title="job.name">{{ job.direction==='upload'?'上传':'下载' }} · {{ job.name }}</strong>
@@ -376,13 +377,13 @@ onBeforeUnmount(()=>{
               · {{ bytes(job.transferred) }} / {{ bytes(job.size) }}</template></small>
             <small v-if="job.error" class="file-error">{{ job.error }}</small>
           </div>
-          <Button v-if="job.status==='running'&&!job.released" label="取消传输" size="small" severity="secondary" text @click="cancel(job)"/>
+          <Button v-if="job.status==='running'&&!job.released" :label="t('取消传输','Cancel transfer')" size="small" severity="secondary" text @click="cancel(job)"/>
         </article>
       </div>
     </section>
   </Teleport>
 
-  <Dialog :visible="Boolean(dialog)" modal :closable="!submitting" :dismissableMask="false"
+  <Dialog :appendTo="overlayHost" :visible="Boolean(dialog)" modal :closable="!submitting" :dismissableMask="false"
           :header="dialog?.type==='close'?'关闭终端':dialog?.type==='conflict'?(dialog.version?'目标目录已有同名文件':'原文件已移除'):'新建文件夹'"
           :style="{width:'min(30rem, 93vw)'}" @update:visible="visible=>{if(!visible)closeDialog();}">
     <template v-if="dialog?.type==='close'">
@@ -401,12 +402,12 @@ onBeforeUnmount(()=>{
     <p v-if="dialogError" class="file-error" role="alert">{{ dialogError }}</p>
     <template #footer>
       <template v-if="dialog?.type==='close'">
-        <Button label="保留终端" severity="secondary" text @click="closeDialog()"/>
-        <Button label="中断传输并关闭" severity="danger" @click="closeDialog(true)"/>
+        <Button :label="t('保留终端','Keep terminal')" severity="secondary" text @click="closeDialog()"/>
+        <Button :label="t('中断传输并关闭','Stop transfer and close')" severity="danger" @click="closeDialog(true)"/>
       </template>
       <template v-else-if="dialog">
-        <Button label="取消" severity="secondary" text :disabled="submitting" @click="closeDialog()"/>
-        <Button v-if="dialog.type==='conflict'" label="覆盖原文件" severity="danger" outlined :disabled="submitting||!dialog.version"
+        <Button :label="t('取消','Cancel')" severity="secondary" text :disabled="submitting" @click="closeDialog()"/>
+        <Button v-if="dialog.type==='conflict'" :label="t('覆盖原文件','Overwrite file')" severity="danger" outlined :disabled="submitting||!dialog.version"
                 @click="prepareUpload(dialog.file,dialog.destination,dialog.name,dialog.version)"/>
         <Button type="submit" form="file-name-form" :label="dialog.type==='mkdir'?'创建':dialog.version?'改名上传':'上传'" :loading="submitting"
                 :disabled="!field||dialog.type==='conflict'&&dialog.version&&field===dialog.name"/>

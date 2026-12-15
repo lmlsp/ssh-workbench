@@ -71,7 +71,7 @@
           <div id="sidebar-content" role="tabpanel" aria-label="当前服务器操作">
             <div id="sidebar-search-wrap" class="sidebar-search"><input id="sidebar-search" type="search" aria-label="搜索当前服务器的快捷指令或流程" placeholder="搜索流程"></div>
             <p id="sidebar-notice" class="error" role="alert" hidden></p>
-            <p id="sidebar-empty" class="sidebar-empty" hidden></p><ul id="sidebar-items" class="sidebar-items"></ul>
+            <div id="sidebar-list-scroll"><p id="sidebar-empty" class="sidebar-empty" hidden></p><ul id="sidebar-items" class="sidebar-items"></ul></div>
           </div>
         </aside>
       </div>
@@ -81,6 +81,7 @@
     <section id="view-library" class="view" hidden>
       <div class="page-heading"><h1>快捷指令与流程</h1><div class="actions"><button id="new-command">新建快捷指令</button><button class="primary" id="new-flow">新建自动化流程</button></div></div>
       <div class="connect-line"><label for="library-server">服务器</label><select id="library-server"></select><input id="library-search" type="search" aria-label="搜索快捷指令与流程" placeholder="搜索快捷指令或流程"></div>
+      <p id="library-target" class="sidebar-target" aria-live="polite" hidden></p>
       <div class="library-lists"><section><h2>流程</h2><ul class="items" id="flow-list"></ul></section><section><h2>快捷指令</h2><ul class="items" id="command-list"></ul></section></div>
     </section>
 
@@ -89,6 +90,7 @@
         <div><h1>执行日志</h1><p>按服务器查看快捷指令和自动化流程，追溯每次执行结果。</p></div>
         <button id="refresh-run-log">刷新</button>
       </div>
+      <p id="run-log-notice" class="error" role="status" hidden></p>
       <div class="run-log-toolbar" role="search" aria-label="筛选执行日志">
         <label>时间范围
           <select id="run-log-range">

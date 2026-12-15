@@ -20,6 +20,19 @@ const props=defineProps({
   operations:{type:HTMLElement,required:true},
 });
 const state=shallowRef(null);
+const uiLanguage=ref(document.documentElement.lang);
+function updateLanguage(){uiLanguage.value=document.documentElement.lang;}
+function localized(zh,en){return uiLanguage.value==='en-US'?en:zh;}
+const selectedBadge=computed(()=>state.value?.terminalOrdinal?
+  localized(`终端 ${state.value.terminalOrdinal} · ${state.value.terminalLabel}`,`Terminal ${state.value.terminalOrdinal} · ${state.value.terminalLabel}`):'');
+const terminalStatus=computed(()=>({
+  '已断开':localized('已断开','Disconnected'),'正在连接':localized('正在连接','Connecting'),
+  '就绪':localized('就绪','Ready'),'终端忙碌':localized('终端忙碌','Busy')
+})[state.value?.terminalStatus]||state.value?.terminalStatus);
+
+const nativeOverlays=ref(false);
+const overlayTarget=computed(()=>nativeOverlays.value?'#workspace':'body');
+function updateOverlayTarget(){nativeOverlays.value=document.fullscreenElement===document.getElementById('workspace');}
 const settings=ref(null), splitMenu=ref(null), layoutMenu=ref(null), splitPeer=ref(null);
 const splitLayouts=[
   {value:'tabs',label:'标签视图'},
@@ -76,7 +89,12 @@ const visitAddress=location.origin;
 
 const narrowViewport=matchMedia('(max-width:820px)');
 const narrow=ref(narrowViewport.matches);
-const connectionsOpen=ref(typeof savedLayout.connectionsOpen==='boolean'?savedLayout.connectionsOpen:!narrow.value);
+const desktopConnections=ref(typeof savedLayout.connectionsOpen==='boolean'?savedLayout.connectionsOpen:true);
+const narrowConnections=ref(false);
+const connectionsOpen=computed({
+  get:()=>narrow.value?narrowConnections.value:desktopConnections.value,
+  set:value=>{if(narrow.value)narrowConnections.value=value;else desktopConnections.value=value;}
+});
 const operationsOpen=ref(typeof savedLayout.operationsOpen==='boolean'?savedLayout.operationsOpen:false);
 const operationsVisible=computed(()=>narrow.value?Boolean(state.value?.sidebarOpen):operationsOpen.value);
 const terminalDock=ref(null), tabsDock=ref(null), operationsDock=ref(null);
@@ -166,14 +184,14 @@ watch([narrow,connectionsOpen,operationsVisible],()=>finishPanelResize(),{flush:
 function resetPanelLayout() {
   panelWidths.value={...defaultWidths};
   leftView.value='servers';
-  connectionsOpen.value=!narrow.value;
+  desktopConnections.value=true;narrowConnections.value=false;
   operationsOpen.value=true;
   props.controls.showSide('flows');
 }
-watch([leftView,connectionsOpen,operationsOpen,panelWidths,()=>state.value?.side],()=>{
+watch([leftView,desktopConnections,operationsOpen,panelWidths,()=>state.value?.side],()=>{
   try{
     localStorage.setItem(layoutStorage,JSON.stringify({
-      leftView:leftView.value,connectionsOpen:connectionsOpen.value,operationsOpen:operationsOpen.value,
+      leftView:leftView.value,connectionsOpen:desktopConnections.value,operationsOpen:operationsOpen.value,
       widths:panelWidths.value,side:state.value?.side||savedSide,
     }));
   }catch{}
@@ -205,16 +223,34 @@ watch(()=>state.value?.loggedIn,loggedIn=>{
 });
 
 function updateViewport(event) {
-  narrow.value=event.matches;
+  setNarrow(dockWidth.value?dockWidth.value<820:event.matches);
+}
+function setNarrow(value){
+  if(value===narrow.value)return;
+  narrowConnections.value=false;narrow.value=value;
+  if(state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
+}
+async function focusPrimaryPane(event){
+  if(!narrow.value||(!connectionsOpen.value&&!operationsVisible.value))return;
+  narrowConnections.value=false;
+  if(state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
+  await nextTick();
+  if(state.value?.loggedIn&&props.controls.desktopSession?.()===event.detail)props.controls.desktopFocus?.(event.detail,true);
 }
 async function toggleConnections() {
   connectionsOpen.value=!connectionsOpen.value;
+  if(narrow.value&&connectionsOpen.value&&state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
   await nextTick();
   document.getElementById(connectionsOpen.value?'collapse-connections':'expand-connections')?.focus();
 }
 async function toggleOperations() {
   const open=!operationsVisible.value;
-  if(narrow.value)props.controls.setSidebarOpen(open);
+  if(!open)props.controls.captureSidebar?.();
+  if(open)props.controls.focusPrimaryTarget?.();
+  if(narrow.value){
+    if(open)narrowConnections.value=false;
+    props.controls.setSidebarOpen(open);
+  }
   else operationsOpen.value=open;
   await nextTick();
   document.getElementById(open?'collapse-operations':'expand-operations')?.focus();
@@ -234,10 +270,13 @@ onMounted(()=>{
     if(dockWidth.value===entry.contentRect.width)return;
     finishPanelResize();
     dockWidth.value=entry.contentRect.width;
-    narrow.value=dockWidth.value<820;
+    if(dockWidth.value)setNarrow(dockWidth.value<820);
   });
   dockObserver.observe(dock.value);
   narrowViewport.addEventListener('change',updateViewport);
+  document.addEventListener('fullscreenchange',updateOverlayTarget);updateOverlayTarget();
+  window.addEventListener('wb:presentation-language',updateLanguage);updateLanguage();
+  window.addEventListener('wb:focus-primary-pane',focusPrimaryPane);
   unsubscribe=props.controls.subscribe(value=>{state.value=value;});
   props.controls.showSide(savedSide);
   props.controls.onRenameTerminal(editTerminalName);
@@ -246,6 +285,9 @@ onBeforeUnmount(()=>{
   finishPanelResize();
   dockObserver?.disconnect();
   narrowViewport.removeEventListener('change',updateViewport);
+  document.removeEventListener('fullscreenchange',updateOverlayTarget);
+  window.removeEventListener('wb:presentation-language',updateLanguage);
+  window.removeEventListener('wb:focus-primary-pane',focusPrimaryPane);
   unsubscribe?.();
   props.controls.onRenameTerminal(null);
 });
@@ -259,7 +301,7 @@ onBeforeUnmount(()=>{
       <Button v-if="state?.loggedIn" label="退出登录" size="small" severity="secondary" text @click="controls.logout?.()" />
     </div>
   </Teleport>
-  <Popover ref="settings" class="aura-appearance" aria-label="外观设置">
+  <Popover :appendTo="overlayTarget" ref="settings" class="aura-appearance" aria-label="外观设置">
     <h2>外观设置</h2>
     <div class="aura-settings-field">
       <label id="workspace-theme-label">工作台主题</label>
@@ -285,7 +327,7 @@ onBeforeUnmount(()=>{
     </div>
   </Popover>
 
-  <Dialog :visible="Boolean(renameTarget)" modal header="重命名终端" :style="{width:'min(360px,92vw)'}"
+  <Dialog :appendTo="overlayTarget" :visible="Boolean(renameTarget)" modal header="重命名终端" :style="{width:'min(360px,92vw)'}"
           @update:visible="visible=>{if(!visible)renameTarget=null;}">
     <form id="terminal-name-form" class="terminal-name-form" @submit.prevent="saveTerminalName">
       <label for="terminal-name">终端名称</label>
@@ -298,7 +340,7 @@ onBeforeUnmount(()=>{
       <Button label="保存" type="submit" form="terminal-name-form" />
     </template>
   </Dialog>
-  <Dialog v-model:visible="aboutOpen" modal header="关于运维工作台" :style="{width:'min(480px,92vw)'}">
+  <Dialog :appendTo="overlayTarget" v-model:visible="aboutOpen" modal header="关于运维工作台" :style="{width:'min(480px,92vw)'}">
     <p v-if="aboutLoading" role="status">正在读取运行信息…</p>
     <p v-else-if="aboutError" class="error" role="alert">{{ aboutError }}</p>
     <dl v-else-if="about" class="workbench-about">
@@ -342,22 +384,22 @@ onBeforeUnmount(()=>{
                     :aria-label="(connectionPinned(connection)?'取消置顶 ':'置顶 ')+connection.name"
                     :title="connectionPinned(connection)?'取消置顶':'置顶'"
                     @click="controls.togglePinned('servers',connection.server)" />
-            <Button :label="connection.kind==='local'?'打开':'连接'" size="small"
+            <Button :label="connection.kind==='local'?localized('打开','Open'):localized('连接','Connect')" size="small"
                     :severity="state?.connection===connection.id?'primary':'secondary'"
-                    :aria-label="connection.kind==='local'?'本机终端':'连接 '+connection.name"
+                    :aria-label="connection.kind==='local'?localized('本机终端','Local terminal'):localized('连接 ','Connect to ')+connection.name"
                     @click="controls.connect(connection.id)" />
           </div>
-          <p v-if="!connections.length" class="aura-empty">{{ serverSearch?'没有匹配的连接。':'添加 SSH 连接后，可以在这里打开终端。' }}</p>
+          <p v-if="!connections.length" class="aura-empty">{{ serverSearch?localized('没有匹配的连接。','No matching connections.'):localized('添加 SSH 连接后，可以在这里打开终端。','Add an SSH connection to open a terminal here.') }}</p>
         </div>
-        <Files :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
-        <Monitor v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />
+        <Files :language="uiLanguage" :overlay-host="overlayTarget" :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
+        <Monitor :language="uiLanguage" v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />
       </div>
       <div v-if="!narrow&&connectionsOpen" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
            aria-label="调整左侧面板宽度" aria-controls="aura-connections" :aria-valuemin="minimumWidths.left"
            :aria-valuemax="limitWidth('left',maximumSideWidth,displayedWidths.right)" :aria-valuenow="displayedWidths.left"
            @pointerdown="beginPanelResize('left',$event)" @pointermove="movePanelResize" @pointerup="finishPanelResize"
            @pointercancel="finishPanelResize" @lostpointercapture="finishPanelResize" @keydown="resizeWithKey('left',$event)"></div>
-      <div class="aura-panel aura-terminals">
+      <div class="aura-panel aura-terminals" :inert="narrow && (connectionsOpen || operationsVisible)">
         <div class="aura-terminal-toolbar">
           <div ref="tabsDock" class="aura-terminal-tabs"></div>
           <Button label="分屏" size="small" severity="secondary" text aria-haspopup="dialog"
@@ -368,17 +410,17 @@ onBeforeUnmount(()=>{
                   :disabled="!state?.canMaximizeTerminal" @click="controls.toggleMaximizeTerminal()" />
           <Button label="更多" size="small" severity="secondary" text aria-label="更多终端操作" aria-haspopup="dialog"
                   :disabled="!state?.terminalId" @click="layoutMenu.toggle($event)" />
-          <Popover ref="splitMenu" class="split-peer-menu" aria-label="选择分屏终端">
-            <label id="split-peer-label">与当前终端分屏</label>
+          <Popover :appendTo="overlayTarget" ref="splitMenu" class="split-peer-menu" aria-label="选择分屏终端">
+            <label id="split-peer-label">{{ localized('与当前终端分屏','Split with current terminal') }}</label>
             <Select v-model="splitPeer" :options="state?.otherTerminals||[]" optionLabel="label" optionValue="id"
                     aria-labelledby="split-peer-label" appendTo="self" size="small" :disabled="!state?.otherTerminals?.length" />
             <div class="split-peer-actions">
-              <Button label="向右分屏" size="small" severity="secondary" outlined :disabled="!splitPeer" @click="splitInto('right')" />
-              <Button label="向下分屏" size="small" severity="secondary" outlined :disabled="!splitPeer" @click="splitInto('bottom')" />
+              <Button :label="localized('向右分屏','Split right')" size="small" severity="secondary" outlined :disabled="!splitPeer" @click="splitInto('right')" />
+              <Button :label="localized('向下分屏','Split below')" size="small" severity="secondary" outlined :disabled="!splitPeer" @click="splitInto('bottom')" />
             </div>
-            <small>也可以把终端标签拖到窗格边缘。</small>
+            <small>{{ localized('也可以把终端标签拖到窗格边缘。','You can also drag a terminal tab to a pane edge.') }}</small>
           </Popover>
-          <Popover ref="layoutMenu" class="split-layout-menu" aria-label="更多终端操作">
+          <Popover :appendTo="overlayTarget" ref="layoutMenu" class="split-layout-menu" aria-label="更多终端操作">
             <Button v-for="layout in splitLayouts" :key="layout.value" :label="layout.label" size="small"
                     :severity="state?.splitLayout===layout.value?'primary':'secondary'" text
                     :aria-pressed="state?.splitLayout===layout.value" @click="pickLayout(layout.value)" />
@@ -420,10 +462,10 @@ onBeforeUnmount(()=>{
   </Teleport>
   <div id="aura-transfers"></div>
   <footer class="aura-status" aria-label="当前终端状态">
-    <Tag severity="secondary" :value="(state?.openCount||0)+' 个终端'" />
-    <span v-if="state?.terminalLabel" :title="state.terminalName">{{ state.terminalLabel }}</span>
+    <Tag severity="secondary" :value="localized((state?.openCount||0)+' 个终端',(state?.openCount||0)+' terminals')" />
+    <span v-if="state?.terminalLabel" :title="state.terminalName">{{ selectedBadge }}</span>
     <span v-if="state?.user">{{ state.user }}</span>
     <code v-if="state?.directory" :title="state.directory">{{ state.directory }}</code>
-    <span v-if="state?.terminalStatus" class="aura-terminal-status">{{ state.terminalStatus }}</span>
+    <span v-if="state?.terminalStatus" class="aura-terminal-status">{{ terminalStatus }}</span>
   </footer>
 </template>

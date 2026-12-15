@@ -14,3 +14,11 @@ Build with the existing lockfile using npm run build --prefix ui. Run python tes
 ## Release gates
 
 In a separately authorized disposable environment, verify end-to-end auth, logout/expiry/reconnect, proxy/TLS, concurrent long-lived terminal output, files and failure/cancel, log persistence, monitoring, least privilege, backup/restore and rollback. Validate accessibility, Safari, and physical touch/soft keyboards. Reproduce tests in CI and agree on rollback, support and deployment boundaries before merging or exposing the candidate.
+
+## Integrated review follow-up
+
+- Existing session display, active input, shortcuts and file target must agree after window switching or minimizing. Tab/window placement is saved only for this browser tab, reconciled against the server’s existing sessions, and cleared on sign-out; it never starts or recovers an SSH session.
+- Minimize/close/rejoin exit native or page fullscreen before changing frames. Dialogs and menus stay in the visible fullscreen scope. Compact drawers are mutually exclusive; long log details have a single-view arrangement and return focus to the row.
+- Catalog rank uses an authoritative cumulative accepted count only if the selected server’s matching entries supply it: manual pins first, unpinned counts descending, otherwise source order. The formal baseline does not supply these counts. This change neither reconstructs them from paginated logs nor adds the Meridian database or instrumentation.
+- This is not complete parity with Meridian or the offline Cove prototype: no global output search, saved workspace layouts, log-to-source shortcut, demo dual-pane copy, or full server-provided message translation was imported. Formal file/monitor/command functions still use their existing controllers, with localized common UI rather than translated user/server content.
+- Fixture regressions are in tests/desktop_browser.py, tests/desktop_context_browser.py, tests/desktop_windows_browser.py, tests/desktop_layout_browser.py, and tests/desktop_product_browser.py. They exercise the built app against a reserved .invalid origin. No request is permitted to an outside origin and no real auth or terminal input is used.

@@ -73,9 +73,11 @@ class TerminalPanel {
       ? packet.run.name:this.displayName;
     const label=$('.term-context',this.node);
     const target=this.workspace.names.has(this.meta.id)?this.connectionName+' · ':'';
-    label.textContent=target+(this.meta.closed?'SSH 已断开':context
-      ? `${context.user} · ${context.directory}`:'正在连接。请在终端处理 SSH 提示。');
+    label.textContent=target+(this.meta.closed?ux('SSH 已断开','SSH disconnected'):context
+      ? `${context.user} · ${context.directory}`:ux('正在连接。请在终端处理 SSH 提示。','Connecting. Respond to prompts in the terminal.'));
     label.title=label.textContent;
+    $('.focus-pane',this.node).textContent=ux('选中','Use terminal');
+    $('.selected-pane',this.node).textContent=ux('当前','Active');
   }
 
   open() {
@@ -356,6 +358,7 @@ class TerminalWorkspace {
     }
     if (!this.panels.has(this.selected)) this.selected=this.panels.keys().next().value || null;
     if(this.maximized!==this.selected)this.maximized=null;
+    this.primaryViewId=window.workbenchDesktop?.restoreWindows?.(this.panels,this.selected)??this.primaryViewId;
     this.layout();
     return true;
   }
@@ -369,6 +372,7 @@ class TerminalWorkspace {
 
   focus(id, withKeyboard=false, updateLayout=false) {
     if (!this.panels.has(id)) return;
+    if(this.selected!==id)rememberSideView();
     window.workbenchDesktop?.changeSelection(id);
     if (this.selected!==id || updateLayout) {
       if(this.maximized!==id)this.maximized=null;
@@ -488,8 +492,9 @@ class TerminalWorkspace {
       }
       const title=panel.displayName;
       if (panel.tabName.textContent!==title)panel.tabName.textContent=title;
-      panel.tabLabel.title=[title,panel.connectionName!==title?panel.connectionName:'','双击或按 F2 重命名'].filter(Boolean).join(' · ');
-      panel.tabLabel.setAttribute('aria-label',`终端 ${panel.ordinal} · ${title}`);
+      panel.tabLabel.title=[title,panel.connectionName!==title?panel.connectionName:'',ux('双击或按 F2 重命名','Double-click or press F2 to rename')].filter(Boolean).join(' · ');
+      panel.tabLabel.setAttribute('aria-label',ux(`终端 ${panel.ordinal} · ${title}`,`Terminal ${panel.ordinal} · ${title}`));
+      panel.tab.querySelector('.tab-close')?.setAttribute('aria-label',ux(`关闭终端 ${panel.ordinal}`,`Close terminal ${panel.ordinal}`));
       panel.tabLabel.setAttribute('aria-pressed',String(this.active()===panel));
       panel.tabLabel.classList.toggle('offline',panel.meta.closed);
     }
@@ -526,11 +531,18 @@ class TerminalWorkspace {
     if(this.subscription===controller)this.subscription=null;
   }
 
+  updateEmptyLabel(){
+    const label=$('#no-terminal-windows');
+    label.textContent=ux('添加窗口后，在这里显示 SSH 终端。','Open a terminal to show it here.');
+  }
+
   layout() {
     const root=$('#terminal-main');
     this.splitLayout.bind(root);
     this.splitLayout.reconcile([...this.panels.keys()]);
-    const activePanel=this.active(),desktop=window.workbenchDesktop;
+    const desktop=window.workbenchDesktop;
+    desktop?.reconcileWindows?.(this.panels,this.selected);
+    const activePanel=this.active();
     const primaryIds=[...this.panels.keys()].filter(id=>!desktop||desktop.owns(id));
     if(primaryIds.includes(this.selected))this.primaryViewId=this.selected;
     const primaryId=primaryIds.includes(this.primaryViewId)?this.primaryViewId:primaryIds[0];
@@ -551,11 +563,13 @@ class TerminalWorkspace {
     const toggle=$('#toggle-split');
     toggle.disabled=!this.canMaximize();
     toggle.textContent=this.maximized?'恢复布局':'最大化';
-    $('#no-terminal-windows').hidden=this.panels.size>0;
+    $('#no-terminal-windows').hidden=this.panels.size>0;this.updateEmptyLabel();
     for(const panel of shown) {
       const active=panel===activePanel; panel.node.classList.toggle('focused',active);
-      $('.focus-pane',panel.node).hidden=(!tiled&&!extra.includes(panel))||active;
-      $('.selected-pane',panel.node).hidden=!active;
+      const focusButton=$('.focus-pane',panel.node),activeBadge=$('.selected-pane',panel.node);
+      focusButton.hidden=(!tiled&&!extra.includes(panel))||active;
+      focusButton.textContent=ux('选中','Use terminal');
+      activeBadge.hidden=!active;activeBadge.textContent=ux('当前','Active');
       panel.heading.draggable=!floating&&this.panels.size>1;
       panel.corner.hidden=!floating||extra.includes(panel);
       const maximize=$('.maximize-pane',panel.node);

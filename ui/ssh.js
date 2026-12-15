@@ -18,8 +18,13 @@ try{
 function isPinned(collection,id){return pinnedItems.includes(collection+'/'+id);}
 function filterItems(collection,items,query=''){
   const term=query.trim().toLocaleLowerCase();
-  return items.filter(item=>[item.name,item.host,item.user,item.type].filter(Boolean).join(' ').toLocaleLowerCase().includes(term))
-    .sort((a,b)=>Number(isPinned(collection,b.id))-Number(isPinned(collection,a.id)));
+  const matches=items.filter(item=>[item.name,item.host,item.user,item.type].filter(Boolean).join(' ').toLocaleLowerCase().includes(term));
+  const ranked=['commands','flows'].includes(collection)&&matches.every(item=>Number.isSafeInteger(item.acceptedCount)&&item.acceptedCount>=0);
+  return matches.sort((a,b)=>{
+    const ap=isPinned(collection,a.id),bp=isPinned(collection,b.id);
+    if(ap!==bp)return Number(bp)-Number(ap);
+    return ranked&&!ap?b.acceptedCount-a.acceptedCount:0;
+  });
 }
 function togglePinned(collection,id){
   const key=collection+'/'+id;
@@ -51,7 +56,18 @@ async function api(path,data,signal) {
 }
 
 function message(selector,text='') { const node=$(selector); node.textContent=text; node.hidden=!text; }
-function actionNotice(text) { message(state.view==='terminal'?'#sidebar-notice':'#notice',text); }
+function ux(zh,en){return window.workbenchDesktop?.language()==='en-US'?en:zh;}
+function shownTarget({catalog=false,primary=false}={}){
+ const panel=workspace.active(),desktop=window.workbenchDesktop;
+ if(!panel)return null;
+ if(primary&&desktop&&!desktop.owns(panel.meta.id))return null;
+ const usable=catalog?desktop?.contextAvailable?.(panel.meta.id):desktop?.contextVisible?.(panel.meta.id);
+ return usable===false?null:panel;
+}
+function actionNotice(text) {
+  const inline=state.view==='terminal'&&$('#sidebar-notice').parentElement?.getClientRects().length;
+  message(inline?'#sidebar-notice':'#notice',text);
+}
 function byId(collection,id) { return state.model[collection].find(row=>row.id===id); }
 function button(label,click) { const node=document.createElement('button'); node.type='button'; node.textContent=label; node.onclick=click; return node; }
 function select(node,options,current=node.value) {
@@ -87,14 +103,14 @@ function workspaceState() {
     terminalMaximized:workspace.maximized===terminal?.meta.id,
     canMaximizeTerminal:workspace.canMaximize(),
     terminalName:terminal?.connectionName, terminalLabel:terminal?.displayName, user:context?.user, directory:context?.directory,
-    terminalId:terminal?.meta.id, fileTransfer:terminal?.packet?.fileTransfer,
+    terminalId:terminal?.meta.id, terminalOrdinal:terminal?.ordinal, fileTransfer:terminal?.packet?.fileTransfer,
     monitoring:Boolean(terminal?.packet?.monitoring),
     terminalClosed:Boolean(terminal?.meta.closed),
     terminalReady:Boolean(terminal?.packet?.ready),
     inputNotice:terminal?.packet?.inputNotice||'',
     automation:activePhases.includes(run?.phase)?{id:run.id,name:run.name,phase:run.phase}:null,
     otherTerminals:[...workspace.panels.values()].filter(panel=>panel!==terminal&&!panel.meta.closed)
-      .map(panel=>({id:panel.meta.id,label:`终端 ${panel.ordinal} · ${panel.displayName} · ${panel.packet?.context?.user||'连接中'}`})),
+      .map(panel=>({id:panel.meta.id,label:ux(`终端 ${panel.ordinal}`,`Terminal ${panel.ordinal}`)+` · ${panel.displayName} · ${panel.packet?.context?.user||ux('连接中','Connecting')}`})),
     filesReady:Boolean(terminal?.packet?.ready&&!terminal.meta.closed
       &&!activePhases.includes(terminal.packet.run?.phase)&&!terminal.packet.fileTransfer),
     terminalStatus:terminal?(terminal.meta.closed?'已断开':!context?'正在连接':terminal.packet.ready?'就绪':'终端忙碌'):'',
@@ -153,46 +169,71 @@ function operationRow(collection,item,manage=false) {
   const connection=byId('connections',item.connection);
   const steps=collection==='flows'? item.steps.map(id=>byId('commands',id)).filter(Boolean):[item];
   const identity=item.switchTo ? `${item.user} → ${item.switchTo}` : steps[0]?.user;
-  const detail=[connection?.name,identity,item.type,collection==='flows'?`${item.steps.length} 步`:''].filter(Boolean).join(' · ');
+  const detail=[connection?.name,identity,item.type,collection==='flows'?ux(`${item.steps.length} 步`,`${item.steps.length} step${item.steps.length===1?'':'s'}`):''].filter(Boolean).join(' · ');
   const actions=manage?[button('编辑',()=>openEditor(collection,item)),deleteButton('删除',collection,item.id)]:[];
   if(manage && collection==='flows') {
     const copy=button('复制',()=>copyFlow(item.id,copy));
     actions.splice(1,0,copy);
   }
   actions.unshift(pinButton(collection,item));
-  const launch=button('执行',()=>askRun(collection,item));
+  const launch=button(ux('执行','Run'),()=>askRun(collection,item));
+  const target=shownTarget({catalog:manage,primary:!manage});
+  if(!target||target.meta.closed||item.connection!==target.connectionId){
+    launch.disabled=true;
+    launch.title=ux('先选中对应账号的可用终端','Select the available terminal for this login first');
+  }
   launch.dataset.runLaunch='';
   actions.push(launch);
   const entry=row(item.name,detail,actions);
   entry.dataset.catalogEntry=item.id;
+  if(Number.isSafeInteger(item.acceptedCount)&&item.acceptedCount>=0){
+    const count=document.createElement('small');count.className='wb-accepted-count';
+    count.textContent=ux(`累计 ${item.acceptedCount} 次`,`${item.acceptedCount} accepted`);
+    entry.firstElementChild.append(count);
+  }
   return entry;
 }
 
 const sideViews=new Map();
-let sideViewKey=null;
+let sideViewKey=null, pendingSideScroll=null;
+const sideScroller=$('#sidebar-list-scroll');
+function applySideScroll(){
+  if(!pendingSideScroll||pendingSideScroll.key!==sideViewKey||!sideScroller.clientHeight)return;
+  sideScroller.scrollTop=pendingSideScroll.top;
+  pendingSideScroll=null;
+}
+new ResizeObserver(applySideScroll).observe(sideScroller);
+function rememberSideView(){
+  const old=sideViews.get(sideViewKey);
+  if(!old)return;
+  old.query=$('#sidebar-search').value;
+  if(!pendingSideScroll&&sideScroller.clientHeight)old.top=sideScroller.scrollTop;
+}
 function renderSidebar() {
-  const server=currentServer(), active=workspace.active();
-  $('#sidebar-title').textContent=server?.name || active?.connectionName || '当前服务器';
-  $('#sidebar-endpoint').textContent=server?endpoint(server):active?'已保存的连接已移除':'选择一个 SSH 连接';
+  rememberSideView();
+  const active=shownTarget({primary:true}), server=active?currentServer():null;
+  $('#sidebar-title').textContent=server?.name || active?.connectionName || ux('当前服务器','Current server');
+  $('#sidebar-endpoint').textContent=server?endpoint(server):active?ux('已保存的连接已移除','The saved connection was removed'):ux('选择一个 SSH 连接','Choose an SSH connection');
+  const target=$('#sidebar-target');
   const user=active?.packet?.context?.user;
-  message('#sidebar-target',active ? `终端 ${active.ordinal}${workspace.names.has(active.meta.id)?' · '+active.displayName:''}${active.meta.closed?' · 已断开':user?' · '+user:''}` : '');
+  message('#sidebar-target',active ? ux(`终端 ${active.ordinal}`,`Terminal ${active.ordinal}`)+(workspace.names.has(active.meta.id)?' · '+active.displayName:'')+(active.meta.closed?ux(' · 已断开',' · Disconnected'):user?' · '+user:'') : '');
+  target.title=target.textContent;
   $$('[data-side]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.side===state.side)));
   publishWorkspaceState();
-  const root=$('#sidebar-items'), content=$('#sidebar-content'), filter=$('#sidebar-search');
-  if(sideViewKey!==null){
-    const previous=sideViews.get(sideViewKey);previous.query=filter.value;
-    if(content.clientHeight)previous.top=content.scrollTop;
-  }
+  const root=$('#sidebar-items'), filter=$('#sidebar-search');
   const key=JSON.stringify([active?.meta.id||'',state.side]);
   if(!sideViews.has(key)){
-    if(sideViews.size>64)sideViews.delete(sideViews.keys().next().value);
+    if(sideViews.size>=64)sideViews.delete(sideViews.keys().next().value);
     sideViews.set(key,{query:'',top:0});
   }
   sideViewKey=key;
   const view=sideViews.get(key);filter.value=view.query;
-  const restore=()=>{if(content.clientHeight)content.scrollTop=view.top;};
+  const restore=()=>{
+    pendingSideScroll={key,top:view.top};
+    applySideScroll();
+  };
   $('#sidebar-search-wrap').hidden=state.side==='history';
-  $('#sidebar-search').placeholder=state.side==='flows'?'搜索流程':'搜索快捷指令';
+  $('#sidebar-search').placeholder=state.side==='flows'?ux('搜索流程','Search workflows'):ux('搜索快捷指令','Search commands');
   if(state.side==='history') {
     const history=active?.packet?.history || [];
     root.replaceChildren(...history.map(entry=>{
@@ -202,7 +243,7 @@ function renderSidebar() {
       if(entry.switchTo) {
         const note=document.createElement('p'); note.textContent=`已切换到 ${entry.switchTo}`; details.append(note);
       }
-      if(selectedConnection())li.append(button('保存为快捷指令',()=>editInTerminal('commands',{user:entry.user,directory:entry.directory,script:entry.script})));
+      if(selectedConnection())li.append(button(ux('保存为快捷指令','Save as command'),()=>editInTerminal('commands',{user:entry.user,directory:entry.directory,script:entry.script})));
       return li;
     }));
     message('#sidebar-empty',history.length?'':'执行过的命令会在终端返回提示符后显示。');
@@ -222,6 +263,11 @@ function renderSidebar() {
 }
 
 function renderLibrary() {
+  const target=shownTarget({catalog:true});
+  message('#library-target',target&&!target.meta.closed?
+    ux(`执行目标：终端 ${target.ordinal}`,`Run target: Terminal ${target.ordinal}`)+
+      ' · '+target.connectionName+(target.packet?.context?.user?' · '+target.packet.context.user:''):
+    ux('当前没有可用执行目标。仍可浏览和编辑。','No active run target. You can still browse and edit.'));
   const list=$('#library-server');
   const serverId=list.value;
   for(const [collection,target] of [['flows','#flow-list'],['commands','#command-list']]) {
@@ -233,6 +279,11 @@ function renderLibrary() {
   $('#new-flow').disabled=!byServer('commands',serverId).some(item=>!item.switchTo);
 }
 
+function renderHostCount(){
+  const count=state.model.servers.length;
+  $('#head-status').textContent=ux(`${count} 台服务器`,`${count} server${count===1?'':'s'}`);
+}
+
 function renderLists() {
   const options=state.model.connections.filter(connection=>connection.kind!=='local').map(connectionOption), selector=$('#library-server');
   const local=state.model.connections.find(item=>item.kind==='local');
@@ -240,7 +291,7 @@ function renderLists() {
   openLocal.hidden=!local;
   if(local)openLocal.onclick=()=>connect(local.id);
   openLocal.classList.toggle('primary',!options.length);
-  $('#head-status').textContent=`${state.model.servers.length} 台服务器`;
+  renderHostCount();
   select($('#terminal-connection'),options);
   const hasConnections=state.model.connections.length>0;
   $('#terminal-empty').hidden=hasConnections;
@@ -293,9 +344,11 @@ function show(view) {
   $$('.navigation button').forEach(node=>node.dataset.view===view?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
   workspace.visible=window.workbenchDesktop?.terminalVisible()??view==='terminal'; workspace.layout();
   if(view==='run-log')void loadRunLog();
+  if(view==='library')renderLibrary();
 }
 
 function setSidebarOpen(open,focus=false) {
+  if(!open)rememberSideView();
   const drawer=$('#terminal-sidebar');
   drawer.dataset.open=String(open);
   const toggle=$('#sidebar-toggle');
@@ -440,7 +493,7 @@ const runStatus = {
   exited:'已退出自动化',detached:'已交给终端',manual:'手工完成','needs-review':'待核对',
 };
 
-const runLogState={runs:[],before:null,selectedId:null,controller:null,filters:null};
+const runLogState={runs:[],before:null,selectedId:null,controller:null,filters:null,timeline:false};
 const runLogStatuses={
   succeeded:'成功',failed:'失败',running:'进行中',paused:'已暂停',cancelled:'已结束',review:'待核对',
 };
@@ -452,8 +505,13 @@ function logElement(tag,css,text) {
   return node;
 }
 
+const englishRunPhase={pending:'Pending',connecting:'Preparing',switching:'Switching users',dispatch:'Preparing',
+ running:'Running',between:'Running',waiting:'Waiting',succeeded:'Succeeded',paused:'Paused',failed:'Failed',
+ cancelled:'Ended',ended:'Ended',interrupted:'Interrupted',disconnected:'Needs review',review:'Needs review',
+ 'needs-review':'Needs review',stopping:'Stopping',exited:'Workflow exited',detached:'Handed to terminal',manual:'Completed manually'};
+function phaseLabel(status){return ux(runLogStatuses[status]||runStatus[status],englishRunPhase[status]);}
 function logBadge(status,label) {
-  const badge=logElement('span','run-log-badge',label||runLogStatuses[status]||runStatus[status]||'—');
+  const badge=logElement('span','run-log-badge',label||phaseLabel(status)||'—');
   if(Object.hasOwn(runLogStatuses,status))badge.classList.add(status);
   return badge;
 }
@@ -461,15 +519,16 @@ function logBadge(status,label) {
 function logTime(value,short=false) {
   if(!Number.isFinite(value))return '—';
   const date=new Date(value);
-  return short?date.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):date.toLocaleString();
+  const lang=ux('zh-CN','en-US');
+  return short?date.toLocaleTimeString(lang,{hour:'2-digit',minute:'2-digit'}):date.toLocaleString(lang);
 }
 
 function logDuration(value) {
   if(!Number.isFinite(value))return '—';
   if(value<1000)return `${Math.round(value)} ms`;
-  if(value<60000)return `${(value/1000).toFixed(1)} 秒`;
+  if(value<60000)return ux(`${(value/1000).toFixed(1)} 秒`,`${(value/1000).toFixed(1)} s`);
   const seconds=Math.floor(value/1000);
-  return `${Math.floor(seconds/60)} 分 ${seconds%60} 秒`;
+  return ux(`${Math.floor(seconds/60)} 分 ${seconds%60} 秒`,`${Math.floor(seconds/60)} m ${seconds%60} s`);
 }
 
 function logAddress(target={}) {
@@ -489,40 +548,69 @@ function logCounters(runs,labels) {
   });
 }
 
-function selectRun(id) {
+function selectRun(id,{focus=false,restore=false}={}) {
+  const previous=runLogState.selectedId;
+  const view=$('#view-run-log'), list=$('.run-log-main',view);
+  if(focus&&id&&!previous)runLogState.scroll={view:view.scrollTop,list:list.scrollTop};
+  if(id!==previous)runLogState.timeline=false;
   runLogState.selectedId=id;
+  view.dataset.hasDetail=String(Boolean(id));
   $$('.run-log-row').forEach(row=>{
     const selected=row.dataset.runId===id;
     row.classList.toggle('selected',selected);
     row.setAttribute('aria-pressed',String(selected));
   });
   showRunDetail(runLogState.runs.find(run=>run.id===id));
+  if(focus&&id){
+    const title=$('#run-detail-title');
+    if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
+    if(title&&!panelInView(title))title.scrollIntoView({block:'nearest'});
+  }
+  if(restore&&previous){
+    const old=runLogState.scroll;
+    if(old){view.scrollTop=old.view;list.scrollTop=old.list;}
+    const target=$$('.run-log-row',view).find(row=>row.dataset.runId===previous)||$('#run-log-search');
+    target.focus({preventScroll:true});
+    if(!panelInView(target))target.scrollIntoView({block:'nearest'});
+    runLogState.scroll=null;
+  }
 }
+function panelInView(element){
+  const frame=$('#view-run-log').getBoundingClientRect(), box=element.getBoundingClientRect();
+  return box.top>=Math.max(0,frame.top)&&box.bottom<=Math.min(innerHeight,frame.bottom);
+}
+$('#run-log-detail').addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&runLogState.selectedId){
+    event.preventDefault();event.stopPropagation();selectRun(null,{restore:true});
+  }
+});
 
 function showRunDetail(run) {
   const panel=$('#run-log-detail');
   if(!run){
-    panel.replaceChildren(logElement('p','run-log-detail-empty','选择一条执行记录，查看步骤和状态变化。'));
+    panel.replaceChildren(logElement('p','run-log-detail-empty',ux('选择一条执行记录，查看步骤和状态变化。','Select a run to review its steps and status changes.')));
     return;
   }
   const header=logElement('header','run-detail-heading'),title=logElement('div','run-detail-title');
-  title.append(logElement('h2',null,run.name),logBadge(run.status));
-  const close=button('×',()=>selectRun(null));close.className='run-detail-close';close.setAttribute('aria-label','关闭执行详情');
+  const heading=logElement('h2',null,run.name);heading.id='run-detail-title';
+  title.append(heading,logBadge(run.status));
+  const close=button('×',()=>selectRun(null,{restore:true}));close.className='run-detail-close';close.setAttribute('aria-label',ux('关闭执行详情','Close run details'));
   header.append(title,close);
   const info=logElement('div','run-detail-meta');
   for(const [label,value] of [
-    ['服务器',[run.target?.name,logAddress(run.target)].filter(Boolean).join(' · ')],
-    ['执行用户',run.user],['开始时间',logTime(run.startedAt)],['耗时',logDuration(run.elapsedMs)],
+    [ux('服务器','Server'),[run.target?.name,logAddress(run.target)].filter(Boolean).join(' · ')],
+    [ux('执行用户','Run as'),run.user],[ux('开始时间','Started'),logTime(run.startedAt)],[ux('耗时','Duration'),logDuration(run.elapsedMs)],
   ]){
     const item=logElement('div','run-detail-meta-item');
     item.append(logElement('span',null,label),logElement('strong',null,value||'—'));
     info.append(item);
   }
   const tabs=logElement('div','run-detail-tabs'),body=logElement('div','run-detail-body');
-  const stepButton=button('步骤',()=>renderDetail(false));
-  const eventButton=button('时间线',()=>renderDetail(true));
+  const stepButton=button(ux('步骤','Steps'),()=>renderDetail(false));
+  const eventButton=button(ux('时间线','Timeline'),()=>renderDetail(true));
   tabs.append(stepButton,eventButton);
   function renderDetail(timeline) {
+    runLogState.timeline=timeline;
     stepButton.classList.toggle('active',!timeline);eventButton.classList.toggle('active',timeline);
     stepButton.setAttribute('aria-pressed',String(!timeline));eventButton.setAttribute('aria-pressed',String(timeline));
     const rows=logElement('ol',timeline?'run-detail-events':'run-detail-steps');
@@ -530,7 +618,7 @@ function showRunDetail(run) {
       for(const event of run.events||[]){
         const row=logElement('li','run-detail-event');
         row.append(logElement('time',null,logTime(event.at)),logElement('strong',null,
-          [runStatus[event.phase]||event.phase,event.stepName,runStatus[event.stepStatus]].filter(Boolean).join(' · ')));
+          [phaseLabel(event.phase)||event.phase,event.stepName,phaseLabel(event.stepStatus)].filter(Boolean).join(' · ')));
         if(event.message)row.append(logElement('p',null,event.message));
         rows.append(row);
       }
@@ -548,11 +636,11 @@ function showRunDetail(run) {
     }
     body.replaceChildren(
       ...(run.message?[logElement('p','run-detail-progress',run.message)]:[]),
-      rows.children.length?rows:logElement('p','run-detail-no-events','暂无记录。'),
+      rows.children.length?rows:logElement('p','run-detail-no-events',ux('暂无记录。','No entries.')),
     );
   }
   panel.replaceChildren(header,info,tabs,body);
-  renderDetail(false);
+  renderDetail(runLogState.timeline);
 }
 
 function renderRunLog() {
@@ -563,7 +651,7 @@ function renderRunLog() {
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(run);
   }
-  const counts=[['total','已加载'],['succeeded','成功'],['failed','失败'],['running','进行中'],['review','待核对'],['paused','已暂停'],['cancelled','已结束']];
+  const counts=[['total',ux('已加载','Loaded')],...Object.keys(runLogStatuses).map(key=>[key,phaseLabel(key)])];
   $('#run-log-summary').replaceChildren(...logCounters(runs,counts));
   const cards=$('#run-log-cards');cards.replaceChildren();
   for(const entries of groups.values()){
@@ -572,24 +660,24 @@ function renderRunLog() {
     const heading=logElement('header','run-server-card-head'),identity=logElement('div','run-server-identity');
     identity.append(logElement('strong','run-server-name',target.name||target.host||'未知服务器'),
       logElement('span','run-server-address',logAddress(target)));
-    heading.append(identity,logElement('span','run-server-count',`已加载 ${entries.length} 条`));
+    heading.append(identity,logElement('span','run-server-count',ux(`已加载 ${entries.length} 条`,`${entries.length} loaded`)));
     const list=logElement('div','run-server-runs');
     for(const run of entries){
-      const row=button('',()=>selectRun(run.id));
+      const row=button('',()=>selectRun(run.id,{focus:true}));
       row.className='run-log-row';
       row.dataset.runId=run.id;
       const info=logElement('span','run-log-row-info');
       info.append(logElement('strong','run-log-row-name',run.name),logElement('small','run-log-row-type',
-        [run.kind==='flow'?'流程':'快捷指令',run.user].filter(Boolean).join(' · ')));
+        [run.kind==='flow'?ux('流程','Workflow'):ux('快捷指令','Command'),run.user].filter(Boolean).join(' · ')));
       row.append(logElement('time','run-log-row-time',logTime(run.startedAt,true)),info,
         logBadge(run.status),logElement('span','run-log-row-duration',logDuration(run.elapsedMs)));
       list.append(row);
     }
-    card.append(heading,logElement('p','run-server-latest',`最近执行 ${logTime(entries[0].startedAt)}`),list);
+    card.append(heading,logElement('p','run-server-latest',ux(`最近执行 ${logTime(entries[0].startedAt)}`,`Latest run ${logTime(entries[0].startedAt)}`)),list);
     cards.append(card);
   }
-  $('#run-log-count').textContent=`已加载记录涉及 ${groups.size} 台服务器`;
-  $('#run-log-loaded').textContent=`已加载 ${runs.length} 条`;
+  $('#run-log-count').textContent=ux(`已加载记录涉及 ${groups.size} 台服务器`,`Loaded records from ${groups.size} server(s)`);
+  $('#run-log-loaded').textContent=ux(`已加载 ${runs.length} 条`,`${runs.length} loaded`);
   $('#run-log-empty').hidden=Boolean(runs.length);
   $('#more-run-log').hidden=!before;
   selectRun(runs.some(run=>run.id===selectedId)?selectedId:null);
@@ -613,7 +701,7 @@ async function loadRunLog(before=null) {
   const filters=new URLSearchParams(runLogState.filters);
   if(before)filters.set('before',String(before));
   refresh.disabled=true;more.disabled=true;
-  if(state.view==='run-log')actionNotice('');
+  message('#run-log-notice');
   try{
     const data=await api('run-log?'+filters,undefined,controller.signal);
     if(controller.signal.aborted)return;
@@ -621,7 +709,7 @@ async function loadRunLog(before=null) {
     runLogState.before=data.before;
     renderRunLog();
   }catch(error){
-    if(!controller.signal.aborted&&state.view==='run-log')actionNotice(error.message);
+    if(!controller.signal.aborted&&state.view==='run-log')message('#run-log-notice',error.message);
   }finally{
     if(runLogState.controller===controller){refresh.disabled=false;more.disabled=false;}
   }
@@ -955,7 +1043,12 @@ $('#delete-form').onsubmit=async event=>{
 
 function showLogin(){
   $$('dialog[open]').forEach(dialog=>dialog.close());workspace.visible=false;
-  sideViews.clear();sideViewKey=null;$('#sidebar-search').value='';
+  sideViews.clear();sideViewKey=null;pendingSideScroll=null;
+  for(const id of ['sidebar-search','library-search','servers-search','run-log-search','run-log-server','run-log-status'])document.getElementById(id).value='';
+  $('#run-log-range').value='7d';
+  clearTimeout(runLogFilterTimer);runLogState.controller?.abort();
+  Object.assign(runLogState,{runs:[],selectedId:null,before:null,filters:null,scroll:null,timeline:false,controller:null});
+  renderRunLog();message('#run-log-notice');message('#sidebar-notice');message('#notice');
   workspace.subscription?.abort();workspace.subscription=null;
   $('#workbench-navigation').hidden=true;$('#workspace').hidden=true;$('#login').hidden=false;
   workspace.layout();publishWorkspaceState();
@@ -990,6 +1083,11 @@ window.workbenchControls=Object.freeze({
   },
   desktopHas(id){return workspace.panels.has(id);},
   desktopFocus(id,keyboard){if(id&&!$('#workspace').hidden)workspace.focus(id,keyboard,true);},
+  captureSidebar(){rememberSideView();},
+  focusPrimaryTarget(){
+    const id=this.desktopPrimary();
+    if(id&&id!==workspace.selected&&!$('#workspace').hidden)workspace.focus(id,false,true);
+  },
   desktopRelayout(){
     const visible=!$('#workspace').hidden&&Boolean(window.workbenchDesktop?.terminalVisible());
     if(workspace.visible!==visible||visible){workspace.visible=visible;workspace.layout();}
@@ -1029,6 +1127,18 @@ window.workbenchControls=Object.freeze({
     renderSidebar();
   },
   setTerminalAppearance(colors,variables){workspace.setAppearance(colors,variables);},
+});
+window.addEventListener('wb:presentation-language',()=>{
+  if($('#workspace').hidden)return;
+  renderHostCount();workspace.drawTabs();workspace.updateEmptyLabel();publishWorkspaceState();
+  for(const panel of workspace.panels.values())panel.renderTitle();
+  if(state.view==='terminal')renderSidebar();
+  if(state.view==='library')renderLibrary();
+  if(state.view==='run-log'){
+    const view=$('#view-run-log'),list=$('.run-log-main',view);
+    const pos=[view.scrollTop,list.scrollTop];
+    renderRunLog();[view.scrollTop,list.scrollTop]=pos;
+  }
 });
 window.dispatchEvent(new Event('workbench:controls-ready'));
 enter().catch(showLogin);
