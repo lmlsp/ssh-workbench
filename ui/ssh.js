@@ -33,7 +33,7 @@ function togglePinned(collection,id){
   renderLists();
 }
 function pinButton(collection,item){
-  const pinned=isPinned(collection,item.id),label=pinned?'取消置顶':'置顶';
+  const pinned=isPinned(collection,item.id),label=pinned?ux('取消置顶','Unpin'):ux('置顶','Pin');
   const control=button(pinned?'★':'☆',()=>togglePinned(collection,item.id));
   control.className='pin-item';
   control.title=label;
@@ -162,7 +162,7 @@ function row(title,detail,actions) {
 }
 
 function deleteButton(label,kind,id) {
-  const node=button(label,()=>askDelete(kind,id)); node.className='danger-link'; return node;
+  const node=button(ux(label,label==='删除服务器'?'Delete server':'Delete'),()=>askDelete(kind,id)); node.className='danger-link'; return node;
 }
 
 function operationRow(collection,item,manage=false) {
@@ -170,9 +170,9 @@ function operationRow(collection,item,manage=false) {
   const steps=collection==='flows'? item.steps.map(id=>byId('commands',id)).filter(Boolean):[item];
   const identity=item.switchTo ? `${item.user} → ${item.switchTo}` : steps[0]?.user;
   const detail=[connection?.name,identity,item.type,collection==='flows'?ux(`${item.steps.length} 步`,`${item.steps.length} step${item.steps.length===1?'':'s'}`):''].filter(Boolean).join(' · ');
-  const actions=manage?[button('编辑',()=>openEditor(collection,item)),deleteButton('删除',collection,item.id)]:[];
+  const actions=manage?[button(ux('编辑','Edit'),()=>openEditor(collection,item)),deleteButton('删除',collection,item.id)]:[];
   if(manage && collection==='flows') {
-    const copy=button('复制',()=>copyFlow(item.id,copy));
+    const copy=button(ux('复制','Duplicate'),()=>copyFlow(item.id,copy));
     actions.splice(1,0,copy);
   }
   actions.unshift(pinButton(collection,item));
@@ -313,16 +313,16 @@ function renderLists() {
       const item=byId('connections',id);
       const detail=[item.name!==server.name?item.name:'',item.passwordSet?'已保存密码':''].filter(Boolean).join(' · ');
       const actions=[];
-      const connectButton=button(server.kind==='local'?'打开终端':'连接',()=>connect(item.id));
+      const connectButton=button(server.kind==='local'?ux('打开终端','Open terminal'):ux('连接','Connect'),()=>connect(item.id));
       connectButton.className='primary';
       actions.push(connectButton);
-      if(server.kind!=='local')actions.push(button('编辑',()=>openEditor('connections',item)),deleteButton('删除','connections',item.id));
+      if(server.kind!=='local')actions.push(button(ux('编辑','Edit'),()=>openEditor('connections',item)),deleteButton('删除','connections',item.id));
       list.append(row(item.user,detail,actions));
     }
     section.append(header,list);
     if(server.kind!=='local'){
       const footer=document.createElement('footer');footer.className='server-card-footer';
-      if(server.kind!=='nested')footer.append(button('添加登录账号',()=>openEditor('connections',{host:server.host,port:server.port})));
+      if(server.kind!=='nested')footer.append(button(ux('添加登录账号','Add login account'),()=>openEditor('connections',{host:server.host,port:server.port})));
       footer.append(deleteButton('删除服务器','servers',server.id));
       section.append(footer);
     }
@@ -372,7 +372,15 @@ async function connect(id) {
 
 async function execute(data) {
   actionNotice('');
+  const collection=data.kind==='flow'?'flows':'commands';
+  const origin=byId(collection,data.id)?.connection;
   const result=await api('run',data);
+  // Authoritative top-level receipt only. Ignore stale or missing counts, and
+  // never attribute a delayed response to a different catalog connection.
+  const item=byId(collection,data.id);
+  if(origin&&item?.connection===origin&&result?.runId&&Number.isSafeInteger(result.acceptedCount)&&result.acceptedCount>0){
+    item.acceptedCount=Math.max(item.acceptedCount||0,result.acceptedCount);
+  }
   show('terminal'); setSidebarOpen(false); workspace.focus(result.id,true);
 }
 
@@ -1134,6 +1142,7 @@ window.addEventListener('wb:presentation-language',()=>{
   for(const panel of workspace.panels.values())panel.renderTitle();
   if(state.view==='terminal')renderSidebar();
   if(state.view==='library')renderLibrary();
+  if(state.view==='servers')renderLists();
   if(state.view==='run-log'){
     const view=$('#view-run-log'),list=$('.run-log-main',view);
     const pos=[view.scrollTop,list.scrollTop];

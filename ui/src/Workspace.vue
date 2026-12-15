@@ -370,7 +370,7 @@ onBeforeUnmount(()=>{
           <Button v-if="leftView==='servers'" label="添加连接" size="small" severity="secondary" outlined @click="controls.addConnection()" />
         </div>
         <div v-if="leftView==='servers'" class="aura-connection-search">
-          <InputText v-model="serverSearch" type="search" size="small" aria-label="搜索服务器连接" placeholder="搜索名称、地址或用户" />
+          <InputText v-model="serverSearch" type="search" size="small" :aria-label="localized('搜索服务器连接','Search server connections')" placeholder="搜索名称、地址或用户" />
         </div>
         <div v-if="leftView==='servers'" class="aura-connection-list" aria-label="已保存的服务器连接">
           <div v-for="connection in connections" :key="connection.id" class="aura-connection"
@@ -381,7 +381,7 @@ onBeforeUnmount(()=>{
             </div>
             <Button class="pin-item" size="small" severity="secondary" text
                     :label="connectionPinned(connection)?'★':'☆'" :aria-pressed="Boolean(connectionPinned(connection))"
-                    :aria-label="(connectionPinned(connection)?'取消置顶 ':'置顶 ')+connection.name"
+                    :aria-label="(connectionPinned(connection)?localized('取消置顶 ','Unpin '):localized('置顶 ','Pin '))+connection.name"
                     :title="connectionPinned(connection)?'取消置顶':'置顶'"
                     @click="controls.togglePinned('servers',connection.server)" />
             <Button :label="connection.kind==='local'?localized('打开','Open'):localized('连接','Connect')" size="small"
@@ -408,9 +408,9 @@ onBeforeUnmount(()=>{
           </Button>
           <Button :label="state?.terminalMaximized?'恢复布局':'最大化'" size="small" severity="secondary" text
                   :disabled="!state?.canMaximizeTerminal" @click="controls.toggleMaximizeTerminal()" />
-          <Button label="更多" size="small" severity="secondary" text aria-label="更多终端操作" aria-haspopup="dialog"
+          <Button label="更多" size="small" severity="secondary" text :aria-label="localized('更多终端操作','More terminal actions')" aria-haspopup="dialog"
                   :disabled="!state?.terminalId" @click="layoutMenu.toggle($event)" />
-          <Popover :appendTo="overlayTarget" ref="splitMenu" class="split-peer-menu" aria-label="选择分屏终端">
+          <Popover :appendTo="overlayTarget" ref="splitMenu" class="split-peer-menu" :aria-label="localized('选择分屏终端','Choose a terminal to split with')">
             <label id="split-peer-label">{{ localized('与当前终端分屏','Split with current terminal') }}</label>
             <Select v-model="splitPeer" :options="state?.otherTerminals||[]" optionLabel="label" optionValue="id"
                     aria-labelledby="split-peer-label" appendTo="self" size="small" :disabled="!state?.otherTerminals?.length" />
@@ -420,7 +420,7 @@ onBeforeUnmount(()=>{
             </div>
             <small>{{ localized('也可以把终端标签拖到窗格边缘。','You can also drag a terminal tab to a pane edge.') }}</small>
           </Popover>
-          <Popover :appendTo="overlayTarget" ref="layoutMenu" class="split-layout-menu" aria-label="更多终端操作">
+          <Popover :appendTo="overlayTarget" ref="layoutMenu" class="split-layout-menu" :aria-label="localized('更多终端操作','More terminal actions')">
             <Button v-for="layout in splitLayouts" :key="layout.value" :label="layout.label" size="small"
                     :severity="state?.splitLayout===layout.value?'primary':'secondary'" text
                     :aria-pressed="state?.splitLayout===layout.value" @click="pickLayout(layout.value)" />

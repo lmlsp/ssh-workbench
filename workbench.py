@@ -24,6 +24,7 @@ from auth import AUTH, LoginRateLimiter, LoginThrottled, set_password, verify
 from monitor import invalidate as monitor_invalidate, snapshot as monitor_snapshot
 from settings import DATA, PORT, ROOT, setup_data
 from run_log import RunLog
+from workbench_usage import UsageCounts
 from terminal import ACTIVE, Terminal
 
 
@@ -83,6 +84,7 @@ ALLOWED_ORIGINS = {origin for origin in (ORIGIN, PUBLIC_ORIGIN) if origin}
 ALLOWED_HOSTS = {urlsplit(origin).netloc for origin in ALLOWED_ORIGINS}
 STORE = Store()
 RUN_LOG = RunLog(DATA / 'run-log.sqlite3')
+USAGE = UsageCounts(DATA / 'usage.sqlite3')
 LOGIN_LIMITER = LoginRateLimiter()
 SESSIONS = {}
 TERM_LOCK = threading.RLock()
@@ -195,10 +197,23 @@ def execute_on_terminal(data):
                 raise ValueError('请先完成选中终端的 SSH 登录')
             if not term.ready:
                 raise ValueError('选中的终端正在执行命令或等待输入，请等命令提示符出现后再执行')
+            previous_id = term.run.get('id') if term.run else None
             if replacement:
                 term.control('leave')
             term.begin(name, steps, password, kind)
-            return {'id': term.id}
+            # Snapshot the new top-level receipt while the terminal is locked.
+            # No counter I/O or waiting on another database under either lock.
+            run_id = term.run.get('id') if term.run else None
+            terminal_id, connection_id = term.id, connection['id']
+    if not run_id or run_id == previous_id:
+        return {'id': terminal_id}
+    try:
+        total = USAGE.accepted(run_id, kind, connection_id, data.get('id'))
+    except Exception:
+        # Bookkeeping must never turn an accepted launch into a retry prompt.
+        logging.warning('Usage counter unavailable; launch already accepted')
+        total = None
+    return {'id': terminal_id, 'runId': run_id, 'acceptedCount': total}
 
 
 def save_operation(collection, data):
@@ -425,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(401, {'error': '请先登录'}, head=head)
                 return
             if not post and path == '/api/state':
-                self.respond(200, STORE.current())
+                self.respond(200, USAGE.annotate(STORE.current()))
             elif not post and path == '/api/about':
                 self.respond(200, RUNTIME_INFO, head=head)
             elif not head and path == '/api/monitor':

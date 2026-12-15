@@ -53,7 +53,7 @@ class TerminalPanel {
     $('.maximize-pane',heading).onclick=()=>this.workspace.toggleMaximize(this.meta.id);
     const close = $('.close-pane', this.node);
     close.onclick = () => this.workspace.close(this.meta.id);
-    close.setAttribute('aria-label', `关闭终端 ${ordinal} · ${meta.connectionName}`);
+    close.setAttribute('aria-label',ux(`关闭终端 ${ordinal} · ${meta.connectionName}`,`Close terminal ${ordinal} · ${meta.connectionName}`));
     this.host.addEventListener('focusin', () => this.workspace.focus(this.meta.id));
     $$('[data-action]',this.node).forEach(node=>{
       node.onclick=()=>this.control(node.dataset.action==='pause' && (this.packet?.run?.takeover || this.packet?.run?.beforeStep)
@@ -78,6 +78,7 @@ class TerminalPanel {
     label.title=label.textContent;
     $('.focus-pane',this.node).textContent=ux('选中','Use terminal');
     $('.selected-pane',this.node).textContent=ux('当前','Active');
+    const close=$('.close-pane',this.node);close.ariaLabel=ux(`关闭终端 ${this.ordinal} · ${this.connectionName}`,`Close terminal ${this.ordinal} · ${this.connectionName}`);close.title=close.ariaLabel;
   }
 
   open() {

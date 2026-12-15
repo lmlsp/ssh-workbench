@@ -197,3 +197,60 @@ html.wb-desktop{--masthead-height:49px}
 @media(prefers-reduced-motion:reduce){
  .wb-desktop .wb-app-window :is(.p-tab,.p-tablist-active-bar,.p-button){transition:none}
 }
+
+/* Short screens: one footer row, not three rows above an unusably short
+   terminal. Keep the transfer list in-flow and reachable even if the soft
+   keyboard or a safe-area inset leaves less height than this minimum. */
+@media(max-height:500px){
+ .wb-desktop .topbar .bar-inner{min-height:35px;padding-block:0}
+ .wb-desktop .navigation#workbench-navigation{bottom:max(2px,env(safe-area-inset-bottom));padding:2px 5px}
+ .wb-desktop .navigation#workbench-navigation button{display:flex;align-items:center;gap:5px;min-height:32px;font-size:12px}
+ .wb-desktop #workspace.workspace:not([data-fullscreen]){top:37px;bottom:calc(41px + env(safe-area-inset-bottom))}
+ .wb-desktop #workspace.workspace:not([data-fullscreen]):has(>#notice:not([hidden])){bottom:calc(91px + env(safe-area-inset-bottom))}
+ .wb-desktop #workspace:not([data-fullscreen])>#notice{bottom:calc(41px + env(safe-area-inset-bottom))}
+ .wb-window-title{min-height:34px;padding-block:0}
+ .wb-app-window #aura-workspace{
+  display:grid;overflow:auto;grid-template-columns:auto auto minmax(0,1fr) auto;
+  grid-template-rows:minmax(170px,1fr) max-content max-content;align-items:center;
+ }
+ .wb-app-window .aura-dock,.wb-app-window #aura-transfers,.wb-app-window .file-dock{display:contents}
+ .wb-app-window .aura-dock>.aura-splitter{align-self:stretch}
+ .wb-app-window .aura-dock>.aura-edge-toggle.p-button{margin-block:0}
+ .wb-app-window .aura-edge-right{grid-column:4}
+ .wb-app-window .file-dock-toggle{grid-area:2/2}
+ .wb-app-window .file-jobs{grid-area:3/1/4/-1}
+ .wb-app-window .aura-status{grid-area:2/3;min-height:30px;margin-top:0;gap:4px;padding-inline:4px}
+ .wb-app-window .aura-status>:is(code,span:not(.p-tag,[title])){flex:none;max-width:23%}
+ .wb-app-window .aura-status>span[title]{flex:1}
+ @container(width > 820px){
+  .wb-app-window #view-run-log :is(.run-log-main,.run-log-detail){top:0;max-height:calc(100dvh - 145px)}
+ }
+ .wb-app-window .aura-terminal-toolbar{flex-wrap:nowrap;min-height:40px;padding:1px 4px;gap:4px}
+ .wb-app-window .aura-terminal-toolbar>.aura-terminal-tabs{flex:1}
+ .wb-app-window .aura-terminal-body{padding:2px}
+ .wb-app-window .terminal-heading{padding-block:3px}
+ .wb-app-window .aura-operation-body #terminal-sidebar{padding-block:2px}
+ .wb-app-window #sidebar-search-wrap{padding-block:3px}
+ .wb-app-window #sidebar-list-scroll{min-height:54px}
+ @container(460px <= width < 820px){
+  .wb-app-window #terminal-sidebar{
+   display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;
+   grid-template-rows:auto auto minmax(0,1fr);
+  }
+  .wb-app-window #terminal-sidebar .sidebar-heading{display:contents}
+  .wb-app-window .sidebar-heading>div:first-child{grid-area:1/1;padding-left:8px}
+  .wb-app-window #aura-operations-toggle{grid-area:1/3}
+  .wb-app-window #sidebar-target{grid-area:1/2;margin:0 5px}
+  .wb-app-window #aura-operation-tabs{grid-area:2/1/3/-1}
+  .wb-app-window #sidebar-content{grid-area:3/1/4/-1;align-self:stretch}
+ }
+}
+/* A tall on-screen keyboard can leave a short portrait-shaped viewport too.
+   Keep the context footer below the controls and scroll to it if necessary. */
+@media(max-height:500px) and (max-width:499px){
+ .wb-desktop .navigation#workbench-navigation button{padding-inline:3px;font-size:11px;gap:2px}
+ .wb-desktop .navigation#workbench-navigation button::before{font-size:13px}
+ .wb-app-window #aura-workspace{grid-template-rows:minmax(220px,1fr) max-content max-content max-content}
+ .wb-app-window .aura-status{grid-area:4/1/5/-1;align-self:start;gap:1px 8px}
+ .wb-app-window .aura-status>:is(code,span:not(.p-tag,[title])){max-width:100%}
+}

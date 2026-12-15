@@ -62,14 +62,16 @@ function duration(value) {
 }
 function percent(value) { return `${Math.max(0,Math.min(100,Number(value)||0)).toFixed(0)}%`; }
 function statusText(status) {
-  return {idle:'未采集',waiting:'等待终端空闲',loading:'正在采集',online:'采集正常',connection_error:'连接失败',authentication_error:'认证失败',
-    host_key_error:'指纹待确认',collection_error:'采集失败',unsupported:'暂不支持'}[status]||'采集失败';
+  const labels={idle:['未采集','Not sampled'],waiting:['等待终端空闲','Waiting for terminal'],loading:['正在采集','Sampling'],
+    online:['采集正常','Online'],connection_error:['连接失败','Connection failed'],authentication_error:['认证失败','Authentication failed'],
+    host_key_error:['指纹待确认','Verify host key'],collection_error:['采集失败','Sampling failed'],unsupported:['暂不支持','Not supported']};
+  return t(...(labels[status]||labels.collection_error));
 }
 function severity(status) { return status==='online'?'success':['unsupported','loading','idle','waiting'].includes(status)?'secondary':'danger'; }
 function timeText(value) {
   if(!value)return '—';
   const date=new Date(value);
-  return Number.isNaN(date.getTime())?value:date.toLocaleString('zh-CN');
+  return Number.isNaN(date.getTime())?value:date.toLocaleString(props.language);
 }
 async function collect(server) {
   if(!server.connected&&server.kind==='nested'){
@@ -101,35 +103,35 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
 <template>
   <section class="aura-monitor" :aria-label="t('服务器监控','Server monitoring')">
     <header class="aura-monitor-heading">
-      <div><strong>{{ t('服务器监控','Server monitoring') }}</strong><small>{{ servers.length }} 台服务器 · 已连接自动采集</small></div>
-      <Button label="刷新已连接" size="small" severity="secondary" text :loading="loading" @click="refresh(false)" />
+      <div><strong>{{ t('服务器监控','Server monitoring') }}</strong><small>{{ t(servers.length+' 台服务器 · 已连接自动采集',servers.length+' servers · auto-sampling connected hosts') }}</small></div>
+      <Button :label="t('刷新已连接','Refresh connected hosts')" size="small" severity="secondary" text :loading="loading" @click="refresh(false)" />
     </header>
     <div v-if="!error" class="aura-monitor-summary" aria-live="polite">
-      <span><i class="monitor-dot online"></i>正常 {{ onlineCount }}</span>
-      <span><i class="monitor-dot failed"></i>采集异常 {{ failedCount }}</span>
-      <span v-if="pendingCount" role="status">正在采集 {{ pendingCount }} 台</span>
+      <span><i class="monitor-dot online"></i>{{ t('正常','Online') }} {{ onlineCount }}</span>
+      <span><i class="monitor-dot failed"></i>{{ t('采集异常','Errors') }} {{ failedCount }}</span>
+      <span v-if="pendingCount" role="status">{{ t('正在采集','Sampling') }} {{ pendingCount }}</span>
     </div>
     <p v-if="error" class="aura-monitor-message error" role="alert">{{ error }}<template v-if="servers.length">。以下为上次检查结果，状态待确认。</template></p>
-    <p v-else-if="loading&&!servers.length" class="aura-monitor-message" role="status">正在采集服务器指标…</p>
-    <p v-else-if="!servers.length" class="aura-monitor-message">暂无已保存的服务器连接。</p>
+    <p v-else-if="loading&&!servers.length" class="aura-monitor-message" role="status">{{ t('正在采集服务器指标…','Sampling server metrics…') }}</p>
+    <p v-else-if="!servers.length" class="aura-monitor-message">{{ t('暂无已保存的服务器连接。','No saved server connections.') }}</p>
 
     <article v-for="server in servers" :key="server.id" class="aura-monitor-card">
       <header class="aura-monitor-card-head">
         <div class="aura-monitor-server-title">
           <strong>{{ server.name }}</strong>
-          <Tag :value="error?'状态待确认':server.refreshing?'正在采集':server.waiting?'终端忙碌':!server.connected?'未连接':statusText(server.status)" :severity="error?'warn':server.refreshing?'info':!server.connected||server.waiting?'secondary':severity(server.status)" />
+          <Tag :value="error?t('状态待确认','Status unconfirmed'):server.refreshing?t('正在采集','Sampling'):server.waiting?t('终端忙碌','Terminal busy'):!server.connected?t('未连接','Disconnected'):statusText(server.status)" :severity="error?'warn':server.refreshing?'info':!server.connected||server.waiting?'secondary':severity(server.status)" />
         </div>
-        <Button v-if="server.connection" label="终端" size="small" severity="secondary" text
-                :aria-label="'打开 '+server.name+' 终端'" @click="openTerminal(server)" />
+        <Button v-if="server.connection" :label="t('终端','Terminal')" size="small" severity="secondary" text
+                :aria-label="t('打开 '+server.name+' 终端','Open terminal for '+server.name)" @click="openTerminal(server)" />
       </header>
       <p class="aura-monitor-endpoint">{{ server.host }}<template v-if="server.port">:{{ server.port }}</template>
         <template v-if="server.user"> · {{ server.user }}</template></p>
       <div class="monitor-collect-actions">
-        <Button :label="!server.connected&&server.kind==='nested'?'连接并采集':'手动采集'" size="small" severity="secondary" outlined
+        <Button :label="!server.connected&&server.kind==='nested'?t('连接并采集','Connect and sample'):t('手动采集','Sample now')" size="small" severity="secondary" outlined
                 :disabled="server.refreshing||server.waiting||!server.connection" @click="collect(server)" />
-        <small v-if="!server.connected">自动采集已暂停</small>
+        <small v-if="!server.connected">{{ t('自动采集已暂停','Automatic sampling paused') }}</small>
       </div>
-      <p v-if="server.waiting" class="aura-monitor-message" role="status">终端正在执行命令或传输文件，空闲后自动采集。</p>
+      <p v-if="server.waiting" class="aura-monitor-message" role="status">{{ t('终端正在执行命令或传输文件，空闲后自动采集。','The terminal is busy. Sampling resumes when it is idle.') }}</p>
       <p v-if="!server.connected&&server.kind==='nested'" class="aura-monitor-message">连接目标机并按提示完成跳板机认证后采集。</p>
       <p v-if="server.refreshing" class="aura-monitor-message" role="status">
         {{ server.sampledAt?'正在刷新，下方为上次采集结果。':'正在连接并采集指标…' }}
@@ -146,21 +148,21 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
             <small>{{ server.cpuCores }} vCPU</small>
           </div>
           <div class="aura-monitor-metric">
-            <div><span>内存</span><b>{{ percent(server.memoryPercent) }}</b></div>
+            <div><span>{{ t('内存','Memory') }}</span><b>{{ percent(server.memoryPercent) }}</b></div>
             <div class="monitor-track"><i class="memory" :style="{width:percent(server.memoryPercent)}"></i></div>
             <small>{{ bytes(server.memoryUsed) }} / {{ bytes(server.memoryTotal) }}</small>
           </div>
         </div>
         <div v-if="busiestDisk(server)" class="aura-monitor-disk-summary">
-          <div><span>磁盘</span><b>{{ percent(busiestDisk(server).percent) }}</b></div>
+          <div><span>{{ t('磁盘','Disk') }}</span><b>{{ percent(busiestDisk(server).percent) }}</b></div>
           <div class="monitor-track"><i :class="{warning:busiestDisk(server).percent>=80}"
                :style="{width:percent(busiestDisk(server).percent)}"></i></div>
           <small :title="busiestDisk(server).mount">已采集分区中最高 · {{ busiestDisk(server).mount }}</small>
         </div>
-        <p v-else class="aura-monitor-message">磁盘数据暂不可用</p>
+        <p v-else class="aura-monitor-message">{{ t('磁盘数据暂不可用','Disk data unavailable') }}</p>
 
         <details class="aura-monitor-details">
-          <summary><span class="monitor-expand-label">更多指标</span><span class="monitor-collapse-label">收起详情</span></summary>
+          <summary><span class="monitor-expand-label">{{ t('更多指标','More metrics') }}</span><span class="monitor-collapse-label">{{ t('收起详情','Hide details') }}</span></summary>
           <div class="aura-monitor-metrics">
             <div class="aura-monitor-metric">
               <div><span>Swap</span><b>{{ percent(server.swapPercent) }}</b></div>
@@ -168,13 +170,13 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
               <small>{{ bytes(server.swapUsed) }} / {{ bytes(server.swapTotal) }}</small>
             </div>
             <div class="aura-monitor-metric monitor-load">
-              <div><span>系统负载</span><b>{{ server.load?.[0]??'—' }}</b></div>
-              <small>1 / 5 / 15 分钟</small>
+              <div><span>{{ t('系统负载','Load average') }}</span><b>{{ server.load?.[0]??'—' }}</b></div>
+              <small>{{ t('1 / 5 / 15 分钟','1 / 5 / 15 minutes') }}</small>
               <strong>{{ server.load?.join(' / ')||'—' }}</strong>
             </div>
           </div>
           <section v-if="server.disks?.length" class="aura-monitor-section">
-            <header><strong>磁盘分区</strong><small>{{ server.disks.length }} 个挂载点</small></header>
+            <header><strong>{{ t('磁盘分区','Mount points') }}</strong><small>{{ server.disks.length }} 个挂载点</small></header>
             <div v-for="disk in server.disks" :key="disk.mount" class="aura-monitor-disk">
               <div><b>{{ disk.mount }}</b><span>{{ bytes(disk.used) }} / {{ bytes(disk.total) }}</span><strong>{{ disk.percent }}%</strong></div>
               <div class="monitor-track"><i :class="{warning:disk.percent>=80}" :style="{width:percent(disk.percent)}"></i></div>
@@ -182,10 +184,10 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);controller?.abort();});
           </section>
 
           <div class="aura-monitor-io">
-            <div><span>↓ 网络接收</span><b>{{ rate(server.networkRxRate) }}</b><small>累计 {{ bytes(server.networkRxBytes) }}</small></div>
-            <div><span>↑ 网络发送</span><b>{{ rate(server.networkTxRate) }}</b><small>累计 {{ bytes(server.networkTxBytes) }}</small></div>
-            <div><span>磁盘读取</span><b>{{ rate(server.diskReadRate) }}</b></div>
-            <div><span>磁盘写入</span><b>{{ rate(server.diskWriteRate) }}</b></div>
+            <div><span>{{ t('↓ 网络接收','↓ Network receive') }}</span><b>{{ rate(server.networkRxRate) }}</b><small>累计 {{ bytes(server.networkRxBytes) }}</small></div>
+            <div><span>{{ t('↑ 网络发送','↑ Network send') }}</span><b>{{ rate(server.networkTxRate) }}</b><small>累计 {{ bytes(server.networkTxBytes) }}</small></div>
+            <div><span>{{ t('磁盘读取','Disk reads') }}</span><b>{{ rate(server.diskReadRate) }}</b></div>
+            <div><span>{{ t('磁盘写入','Disk writes') }}</span><b>{{ rate(server.diskWriteRate) }}</b></div>
           </div>
           <div class="aura-monitor-system">
             <span>运行 {{ duration(server.uptimeSeconds) }}</span><span>{{ server.os }}</span>

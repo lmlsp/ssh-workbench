@@ -97,6 +97,8 @@ wget -O /var/tmp/portal.war https://builds.example.invalid/releases/portal.war
 
 顶部的「执行日志」保存每次运行的时间、目标、分组和步骤结果，关闭终端或重启工作台后仍可查看。终端里的命令输出继续在原窗口查看，执行日志仅保存运行结果和步骤信息。
 
+快捷指令与流程在所在服务器内按置顶优先、其余按工作台累计受理次数排序；预览、取消和步骤重试不计。计数从启用本版本开始记录，不根据旧执行日志倒算。
+
 ## 在当前终端上传和下载文件
 
 1. 在终端登录目标机，按需要通过跳板机或切换用户。等命令提示符出现后，点左侧「文件」。面板显示当前服务器、用户和终端目录。
@@ -116,6 +118,8 @@ wget -O /var/tmp/portal.war https://builds.example.invalid/releases/portal.war
 未连接的服务器默认暂停自动采集。直连服务器可以点「手动采集」，使用保存的 SSH 密钥或密码执行一次采集。跳板机目标可以点「连接并采集」，在终端完成密码或 MFA 认证后开始采集。目标主机需要 Linux `/proc`、Bash 和常见系统工具，复用终端采集还需要 `/usr/bin/python3`。
 
 ## 安装和部署
+
+用于正式自托管的构建制品、验证范围与回退步骤见[发布验收手册](docs/workbench-release-verification.md)。
 
 需要 Linux、Python 3.10+ 和 OpenSSH 客户端。构建界面需要 Node.js 和 npm，建议使用 Node.js 22 或更新的受支持版本。SSH 目标需要 Bash 和常见的 coreutils，切换账号使用 util-linux 的 `su`。
 
