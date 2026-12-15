@@ -3,6 +3,8 @@ import PrimeVue from 'primevue/config';
 import Workspace from './Workspace.vue';
 import { applyWorkspace, workspacePreset } from './appearance.js';
 import './workspace.css';
+import './desktop.css';
+import { installDesktop } from './desktop.js';
 
 function mountWorkspace() {
   const controls = window.workbenchControls;
@@ -15,6 +17,7 @@ function mountWorkspace() {
   const title = document.querySelector('#view-terminal .page-heading');
   const empty = document.querySelector('#terminal-empty');
 
+  window.workbenchDesktop=installDesktop(controls);
   applyWorkspace();
   createApp(Workspace, { controls, terminals, tabs, operations }).use(PrimeVue, {
     ripple: false,
@@ -23,7 +26,7 @@ function mountWorkspace() {
 
   // Keep the established controllers' DOM anchors, even when the new controls take their place.
   for (const element of [layout, toolbar, title, empty]) element.classList.add('aura-legacy');
-  document.documentElement.classList.add('has-aura');
+  document.documentElement.classList.add('has-aura','wb-desktop');
 }
 if (window.workbenchControls) mountWorkspace();
 else window.addEventListener('workbench:controls-ready', mountWorkspace, { once: true });

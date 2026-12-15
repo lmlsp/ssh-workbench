@@ -77,7 +77,7 @@ const visitAddress=location.origin;
 const narrowViewport=matchMedia('(max-width:820px)');
 const narrow=ref(narrowViewport.matches);
 const connectionsOpen=ref(typeof savedLayout.connectionsOpen==='boolean'?savedLayout.connectionsOpen:!narrow.value);
-const operationsOpen=ref(typeof savedLayout.operationsOpen==='boolean'?savedLayout.operationsOpen:true);
+const operationsOpen=ref(typeof savedLayout.operationsOpen==='boolean'?savedLayout.operationsOpen:false);
 const operationsVisible=computed(()=>narrow.value?Boolean(state.value?.sidebarOpen):operationsOpen.value);
 const terminalDock=ref(null), tabsDock=ref(null), operationsDock=ref(null);
 const serverSearch=ref('');
@@ -201,7 +201,7 @@ async function openAbout() {
   finally{aboutLoading.value=false;}
 }
 watch(()=>state.value?.loggedIn,loggedIn=>{
-  if(!loggedIn){renameTarget.value=null;aboutOpen.value=false;about.value=null;}
+  if(!loggedIn){settings.value?.hide();splitMenu.value?.hide();layoutMenu.value?.hide();renameTarget.value=null;aboutOpen.value=false;about.value=null;}
 });
 
 function updateViewport(event) {
@@ -234,6 +234,7 @@ onMounted(()=>{
     if(dockWidth.value===entry.contentRect.width)return;
     finishPanelResize();
     dockWidth.value=entry.contentRect.width;
+    narrow.value=dockWidth.value<820;
   });
   dockObserver.observe(dock.value);
   narrowViewport.addEventListener('change',updateViewport);
@@ -399,14 +400,14 @@ onBeforeUnmount(()=>{
     <Button v-show="!operationsVisible" id="expand-operations" class="aura-edge-toggle aura-edge-right"
             size="small" severity="secondary" outlined aria-label="展开快捷操作" title="展开快捷操作"
             aria-controls="terminal-sidebar" aria-expanded="false" @click="toggleOperations">
-      <span aria-hidden="true">‹</span><span v-if="narrow">快捷操作</span>
+      <span aria-hidden="true">‹</span><span>快捷操作</span>
     </Button>
   </div>
 
   <Teleport to="#aura-operations-toggle">
     <Button id="collapse-operations" class="aura-collapse-toggle" size="small" severity="secondary" text
             aria-label="收起快捷操作" title="收起快捷操作" aria-controls="terminal-sidebar"
-            aria-expanded="true" @click="toggleOperations"><span aria-hidden="true">›</span></Button>
+            aria-expanded="true" @click="toggleOperations"><span aria-hidden="true">×</span></Button>
   </Teleport>
   <Teleport to="#aura-operation-tabs">
     <Tabs :value="state?.side||'flows'" class="aura-operation-tabs" @update:value="controls.showSide($event)">

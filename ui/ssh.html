@@ -29,8 +29,9 @@
     </div>
   </header>
 
-  <main id="login" class="login" hidden>
-    <h1>登录工作台</h1><form id="login-form">
+  <main id="login" class="login" aria-labelledby="login-title" hidden>
+    <p class="wb-login-brand">SSH Workbench</p>
+    <h1 id="login-title">登录工作台</h1><form id="login-form">
       <label for="username">账号</label><input id="username" name="username" autocomplete="username" value="admin" required>
       <label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required>
       <p id="login-error" class="error" role="alert" hidden></p><button class="primary" type="submit">登录</button>

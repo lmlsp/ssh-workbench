@@ -43,9 +43,10 @@ class TerminalPanel {
     this.workspace.splitLayout.bindPanel(this,heading,this.corner);
     heading.ondragstart=event=>{
       if(event.target.closest('button')){event.preventDefault();return;}
+      window.workbenchDesktop?.startDrag(this.meta.id);
       this.workspace.splitLayout.startDrag(event,this.meta.id);
     };
-    heading.ondragend=()=>this.workspace.splitLayout.endDrag();
+    heading.ondragend=()=>{window.workbenchDesktop?.endDrag();this.workspace.splitLayout.endDrag();};
     heading.addEventListener('click',event=>{
       if (!event.target.closest('button') && !getSelection()?.toString()) this.workspace.focus(this.meta.id,true);
     });
@@ -368,6 +369,7 @@ class TerminalWorkspace {
 
   focus(id, withKeyboard=false, updateLayout=false) {
     if (!this.panels.has(id)) return;
+    window.workbenchDesktop?.changeSelection(id);
     if (this.selected!==id || updateLayout) {
       if(this.maximized!==id)this.maximized=null;
       this.selected=id;
@@ -471,8 +473,8 @@ class TerminalWorkspace {
         label.onkeydown=event=>{
           if(event.key==='F2'){event.preventDefault();this.requestRename(id);}
         };
-        label.ondragstart=event=>this.splitLayout.startDrag(event,id);
-        label.ondragend=()=>this.splitLayout.endDrag();
+        label.ondragstart=event=>{window.workbenchDesktop?.startDrag(id);this.splitLayout.startDrag(event,id);};
+        label.ondragend=()=>{window.workbenchDesktop?.endDrag();this.splitLayout.endDrag();};
         const number=document.createElement('span'), name=document.createElement('span');
         number.className='terminal-index'; number.textContent=String(panel.ordinal);
         name.className='terminal-tab-name';
@@ -528,28 +530,36 @@ class TerminalWorkspace {
     const root=$('#terminal-main');
     this.splitLayout.bind(root);
     this.splitLayout.reconcile([...this.panels.keys()]);
-    const activePanel=this.active();
-    const group=this.splitLayout.groupFor(this.selected);
-    const tiled=Boolean(group&&!this.maximized);
-    const floating=this.visible&&!this.maximized&&this.splitLayout.preset==='floating'&&Boolean(activePanel);
+    const activePanel=this.active(),desktop=window.workbenchDesktop;
+    const primaryIds=[...this.panels.keys()].filter(id=>!desktop||desktop.owns(id));
+    if(primaryIds.includes(this.selected))this.primaryViewId=this.selected;
+    const primaryId=primaryIds.includes(this.primaryViewId)?this.primaryViewId:primaryIds[0];
+    const primary=this.panels.get(primaryId);
+    const rawGroup=this.splitLayout.groupFor(primaryId);
+    const group=desktop&&rawGroup?keepTerminalLeaves(rawGroup,new Set(primaryIds)):rawGroup;
+    const tiled=Boolean(group&&typeof group==='object'&&this.maximized!==primaryId);
+    const floating=this.visible&&!this.maximized&&this.splitLayout.preset==='floating'&&Boolean(primary);
     const hadTerminalFocus=activePanel?.host.contains(document.activeElement);
     let shown=[];
-    if(this.visible&&activePanel){
-      shown=floating?[...this.panels.values()]:tiled?terminalLeaves(group).map(id=>this.panels.get(id)):[activePanel];
+    if(this.visible&&primary){
+      shown=floating?primaryIds.map(id=>this.panels.get(id)):tiled?terminalLeaves(group).map(id=>this.panels.get(id)):[primary];
     }
-    this.splitLayout.show(!shown.length?null:tiled?group:this.selected,tiled,floating?shown:null);
+    this.splitLayout.show(!shown.length?null:tiled?group:primaryId,tiled,floating?shown:null);
+    this.drawTabs();
+    const extra=desktop?.project(this.panels,this.selected)||[];
+    shown=[...shown,...extra];
     const toggle=$('#toggle-split');
     toggle.disabled=!this.canMaximize();
     toggle.textContent=this.maximized?'恢复布局':'最大化';
     $('#no-terminal-windows').hidden=this.panels.size>0;
     for(const panel of shown) {
       const active=panel===activePanel; panel.node.classList.toggle('focused',active);
-      $('.focus-pane',panel.node).hidden=!tiled||active;
+      $('.focus-pane',panel.node).hidden=(!tiled&&!extra.includes(panel))||active;
       $('.selected-pane',panel.node).hidden=!active;
       panel.heading.draggable=!floating&&this.panels.size>1;
-      panel.corner.hidden=!floating;
+      panel.corner.hidden=!floating||extra.includes(panel);
       const maximize=$('.maximize-pane',panel.node);
-      maximize.hidden=!this.canMaximize(panel.meta.id);
+      maximize.hidden=extra.includes(panel)||!this.canMaximize(panel.meta.id);
       const zoomed=this.maximized===panel.meta.id;
       maximize.textContent=zoomed?'❐':'□';
       maximize.title=maximize.ariaLabel=zoomed?'恢复原布局':'最大化此终端';
@@ -559,7 +569,7 @@ class TerminalWorkspace {
       activePanel.terminal?.focus();
     }
     this.watch(this.visible?[...this.panels.values()].filter(panel=>panel.terminal):[]);
-    this.drawTabs(); renderSidebar();
+    renderSidebar();
     this.persist();
   }
 

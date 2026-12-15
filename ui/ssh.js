@@ -79,7 +79,7 @@ function workspaceState() {
   const loggedIn=!$('#workspace').hidden;
   return {
     loggedIn, pinnedItems, connections:state.model.connections, connection:terminal?.connectionId, server:currentServer()?.id, side:state.side,
-    workspace:state.view==='terminal'&&loggedIn,
+    workspace:loggedIn&&(window.workbenchDesktop?.terminalVisible()??state.view==='terminal'),
     sidebarOpen:$('#terminal-sidebar').dataset.open==='true',
     terminalCount:workspace.panels.size,
     openCount:[...workspace.panels.values()].filter(panel=>!panel.meta.closed).length,
@@ -160,10 +160,16 @@ function operationRow(collection,item,manage=false) {
     actions.splice(1,0,copy);
   }
   actions.unshift(pinButton(collection,item));
-  actions.push(button('执行',()=>askRun(collection,item)));
-  return row(item.name,detail,actions);
+  const launch=button('执行',()=>askRun(collection,item));
+  launch.dataset.runLaunch='';
+  actions.push(launch);
+  const entry=row(item.name,detail,actions);
+  entry.dataset.catalogEntry=item.id;
+  return entry;
 }
 
+const sideViews=new Map();
+let sideViewKey=null;
 function renderSidebar() {
   const server=currentServer(), active=workspace.active();
   $('#sidebar-title').textContent=server?.name || active?.connectionName || '当前服务器';
@@ -172,21 +178,35 @@ function renderSidebar() {
   message('#sidebar-target',active ? `终端 ${active.ordinal}${workspace.names.has(active.meta.id)?' · '+active.displayName:''}${active.meta.closed?' · 已断开':user?' · '+user:''}` : '');
   $$('[data-side]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.side===state.side)));
   publishWorkspaceState();
-  const root=$('#sidebar-items');
+  const root=$('#sidebar-items'), content=$('#sidebar-content'), filter=$('#sidebar-search');
+  if(sideViewKey!==null){
+    const previous=sideViews.get(sideViewKey);previous.query=filter.value;
+    if(content.clientHeight)previous.top=content.scrollTop;
+  }
+  const key=JSON.stringify([active?.meta.id||'',state.side]);
+  if(!sideViews.has(key)){
+    if(sideViews.size>64)sideViews.delete(sideViews.keys().next().value);
+    sideViews.set(key,{query:'',top:0});
+  }
+  sideViewKey=key;
+  const view=sideViews.get(key);filter.value=view.query;
+  const restore=()=>{if(content.clientHeight)content.scrollTop=view.top;};
   $('#sidebar-search-wrap').hidden=state.side==='history';
   $('#sidebar-search').placeholder=state.side==='flows'?'搜索流程':'搜索快捷指令';
   if(state.side==='history') {
     const history=active?.packet?.history || [];
     root.replaceChildren(...history.map(entry=>{
-      const li=document.createElement('li'),code=document.createElement('code'); code.textContent=entry.script; li.append(code);
+      const li=document.createElement('li'),details=document.createElement('details'),summary=document.createElement('summary'),code=document.createElement('code');
+      li.className='wb-history-row';summary.textContent=entry.script;summary.title=entry.script;
+      code.className='wb-history-text';code.textContent=entry.script;details.append(summary,code);li.append(details);
       if(entry.switchTo) {
-        const note=document.createElement('p'); note.textContent=`已切换到 ${entry.switchTo}`; li.append(note);
+        const note=document.createElement('p'); note.textContent=`已切换到 ${entry.switchTo}`; details.append(note);
       }
       if(selectedConnection())li.append(button('保存为快捷指令',()=>editInTerminal('commands',{user:entry.user,directory:entry.directory,script:entry.script})));
       return li;
     }));
     message('#sidebar-empty',history.length?'':'执行过的命令会在终端返回提示符后显示。');
-    return;
+    restore();return;
   }
   const allItems=server?byServer(state.side,server.id):[];
   const items=filterItems(state.side,allItems,$('#sidebar-search').value);
@@ -198,6 +218,7 @@ function renderSidebar() {
     item.append(button(collection==='flows'?'新建自动化流程':'新建快捷指令',()=>editInTerminal(collection)));
     root.append(item);
   }
+  restore();
 }
 
 function renderLibrary() {
@@ -267,9 +288,10 @@ function show(view) {
     message('#notice'); message('#sidebar-notice'); setSidebarOpen(false);
   }
   state.view=view; sessionStorage.setItem('workbenchView',view);
-  $$('.view').forEach(node=>{node.hidden=node.id!=='view-'+view;});
+  if(window.workbenchDesktop)window.workbenchDesktop.reveal(view);
+  else $$('.view').forEach(node=>{node.hidden=node.id!=='view-'+view;});
   $$('.navigation button').forEach(node=>node.dataset.view===view?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
-  workspace.visible=view==='terminal'; workspace.layout();
+  workspace.visible=window.workbenchDesktop?.terminalVisible()??view==='terminal'; workspace.layout();
   if(view==='run-log')void loadRunLog();
 }
 
@@ -320,7 +342,10 @@ function askRun(collection,item) {
   });
   const data={kind:isFlow?'flow':'command',id:item.id,terminal:panel.meta.id,revision:item.revision};
   if(!isFlow && !groups.get('').size){void execute({...data,params:{}}).catch(error=>actionNotice(error.message));return;}
-  state.parameters={data,steps,connection:item.connection,submitting:false};
+  const source=document.activeElement?.closest('[data-run-launch]');
+  const sourceRow=source?.closest('[data-catalog-entry]');
+  const returnId=sourceRow?.parentElement?.id;
+  state.parameters={data,steps,connection:item.connection,submitting:false,reviewFocus:{view:state.view,list:returnId,id:sourceRow?.dataset.catalogEntry}};
   $('#parameters-title').textContent=item.name;
   const location=panel.packet?.endpoint||byId('connections',panel.connectionId);
   $('#parameters-terminal').textContent=[`终端 ${panel.ordinal}`,panel.connectionName,location?endpoint(location):'',`执行用户 ${steps[0]?.user||'—'}`].filter(Boolean).join(' · ');
@@ -344,7 +369,8 @@ function askRun(collection,item) {
   }));
   if(state.view!=='terminal')show('terminal');
   updateParameterGroups();
-  message('#parameters-error');$('#parameters').showModal();
+  message('#parameters-error');
+  const review=$('#parameters');review.returnValue='';review.showModal();
 }
 
 function selectedGroups() { return $$('#run-group-options input:checked').map(input=>input.value); }
@@ -879,6 +905,17 @@ $('#editor-form').onsubmit=async event=>{
   catch(error){message('#editor-error',error.message);}finally{save.disabled=false;}
 };
 $('#cancel-run').onclick=()=>$('#parameters').close();
+$('#parameters').addEventListener('close',event=>{
+  const source=state.parameters?.reviewFocus;
+  const wasRun=event.currentTarget.returnValue==='executed';
+  if(wasRun||!source?.list||$('#workspace').hidden)return;
+  if(state.view!==source.view)show(source.view);
+  requestAnimationFrame(()=>{
+    if($('#workspace').hidden||state.view!==source.view)return;
+    const row=[...(document.getElementById(source.list)?.children||[])].find(e=>e.dataset.catalogEntry===source.id);
+    (row?.querySelector('[data-run-launch]')||document.querySelector('#'+source.view+'-search'))?.focus({preventScroll:true});
+  });
+});
 $('#refresh-run-log').onclick=()=>loadRunLog();
 $('#more-run-log').onclick=()=>{if(runLogState.before)void loadRunLog(runLogState.before);};
 let runLogFilterTimer;
@@ -906,7 +943,7 @@ $('#parameters-form').onsubmit=async event=>{
   const { '': params={}, ...groupParams }=fields;
   const groups=selectedGroups(), timedSteps=stepsForGroups(preview.steps,groups).slice(0,-1);
   const stepWaits=preview.steps.map(step=>timedSteps.includes(step)?step.wait:step.savedWait);
-  try{await execute({...preview.data,params,groups,groupParams,stepWaits,replaceRun:preview.replaceRun});$('#parameters').close();}
+  try{await execute({...preview.data,params,groups,groupParams,stepWaits,replaceRun:preview.replaceRun});$('#parameters').close('executed');}
   catch(error){message('#parameters-error',error.message);}finally{preview.submitting=false;updateRunAvailability();}
 };
 $('#cancel-delete').onclick=()=>$('#delete-dialog').close();
@@ -918,6 +955,7 @@ $('#delete-form').onsubmit=async event=>{
 
 function showLogin(){
   $$('dialog[open]').forEach(dialog=>dialog.close());workspace.visible=false;
+  sideViews.clear();sideViewKey=null;$('#sidebar-search').value='';
   workspace.subscription?.abort();workspace.subscription=null;
   $('#workbench-navigation').hidden=true;$('#workspace').hidden=true;$('#login').hidden=false;
   workspace.layout();publishWorkspaceState();
@@ -943,6 +981,18 @@ window.workbenchControls=Object.freeze({
     workspaceListeners.add(listener);
     listener(workspaceState());
     return ()=>workspaceListeners.delete(listener);
+  },
+  desktopShow(view){if(['terminal','library','servers','run-log'].includes(view)&&!$('#workspace').hidden)show(view);},
+  desktopSession(){return workspace.selected;},
+  desktopPrimary(){
+    const ids=[...workspace.panels.keys()].filter(id=>window.workbenchDesktop?.owns(id));
+    return ids.includes(workspace.primaryViewId)?workspace.primaryViewId:ids[0];
+  },
+  desktopHas(id){return workspace.panels.has(id);},
+  desktopFocus(id,keyboard){if(id&&!$('#workspace').hidden)workspace.focus(id,keyboard,true);},
+  desktopRelayout(){
+    const visible=!$('#workspace').hidden&&Boolean(window.workbenchDesktop?.terminalVisible());
+    if(workspace.visible!==visible||visible){workspace.visible=visible;workspace.layout();}
   },
   connect,
   logout,
