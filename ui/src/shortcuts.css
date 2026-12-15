@@ -1,0 +1,90 @@
+/* Quick actions share a shell: only the list scrolls when switching views.
+   A full-height rail can be resized. In smaller windows use a bottom sheet
+   inside the terminal area instead of squeezing the terminal columns. */
+.wb-app-window #view-terminal .quick-drawer>.aura-operations {
+  position:absolute; display:block; z-index:5;
+  inset:auto 6px 6px; flex:none;
+  height:clamp(220px,53%,300px); max-height:calc(100% - 10px);
+  box-shadow:0 8px 24px #14213d36;
+}
+.wb-app-window #view-terminal .quick-drawer.quick-with-left>.aura-operations {
+  inset-inline-start:calc(var(--left-panel-width) + 10px);
+}
+#view-terminal #terminal-sidebar #sidebar-target {
+  margin:0 10px 6px; padding:0; font-size:12px;
+  background:transparent; color:var(--muted);
+}
+#view-terminal #terminal-sidebar #sidebar-target::before {
+  content:""; display:inline-block; background:var(--primary);
+  width:6px; height:6px; border-radius:50%; margin:0 6px 2px 0;
+}
+#view-terminal #terminal-sidebar #collapse-operations {
+  border-radius:50%; min-width:30px; min-height:30px; padding:2px;
+}
+#view-terminal #terminal-sidebar #aura-operation-tabs { padding-inline:7px; }
+#view-terminal #aura-operation-tabs .p-tablist-tab-list {
+  border-radius:18px; background:var(--surface);
+}
+#view-terminal #aura-operation-tabs .p-tab {
+  border-radius:16px; flex:auto; padding-inline:4px;
+  min-height:32px; font-weight:500;
+}
+#view-terminal #aura-operation-tabs .p-tab[aria-selected=true] {
+  color:var(--ink); box-shadow:0 1px 3px #10243418; font-weight:650;
+}
+#view-terminal #sidebar-search {
+  background:var(--surface); color:var(--ink);
+  border:1px solid transparent; border-radius:11px; padding:6px 9px;
+}
+#view-terminal #sidebar-search::placeholder { color:var(--muted); opacity:1; }
+#view-terminal #sidebar-items li {
+  border:0; border-bottom:1px solid var(--line); border-radius:0;
+  min-height:33px; padding:2px 5px; gap:5px;
+}
+#view-terminal #sidebar-items li:last-child { border-bottom:0; }
+#view-terminal #sidebar-items li:hover { background:var(--surface); }
+#view-terminal #sidebar-items [data-catalog-entry]>div:first-child {
+  display:flex; align-items:baseline; gap:1px 6px; flex-wrap:wrap;
+}
+#view-terminal #sidebar-items strong {
+  min-width:0; font-size:13px; line-height:1.38; font-weight:600;
+}
+#view-terminal #sidebar-items p:empty { display:none; }
+#view-terminal #sidebar-items :is(p,small) {
+  font-size:11px; margin:0; color:var(--muted);
+  line-height:1.4; overflow-wrap:anywhere;
+}
+#view-terminal #sidebar-items .actions { gap:2px; }
+#view-terminal #sidebar-items button {
+  margin:0; min-height:28px; min-width:28px; padding:3px 6px;
+  border:0; box-shadow:none; background:transparent;
+  color:var(--primary); font-size:12px; font-weight:600;
+}
+#view-terminal #sidebar-items button:disabled { color:var(--muted); }
+#view-terminal #sidebar-items .pin-item { font-size:15px; color:var(--muted); }
+#view-terminal #sidebar-items button:is([aria-pressed=true],:hover:not(:disabled)) {
+  background:var(--primary-soft); color:var(--primary);
+}
+#view-terminal #terminal-sidebar :is(button,input,summary):focus-visible {
+  outline:2px solid var(--primary); outline-offset:-2px;
+}
+#view-terminal #sidebar-items .wb-history-row { display:flex; align-items:flex-start; }
+#view-terminal #sidebar-items .wb-history-row summary {
+  padding:5px 2px; font:12px/1.5 ui-monospace,monospace;
+}
+#view-terminal #sidebar-items .wb-history-row:has(details[open]) {
+  display:block; position:relative;
+}
+#view-terminal #sidebar-items details[open] summary { padding-inline-end:128px; }
+#view-terminal #sidebar-items details[open]+button { position:absolute; top:2px; right:5px; }
+@media (pointer:coarse) and (min-height:501px) {
+  #view-terminal #sidebar-items button { min-height:36px; min-width:36px; }
+  #view-terminal #sidebar-items .wb-history-row summary { padding-block:9px; }
+  #view-terminal #sidebar-search { font-size:16px; }
+}
+@media (max-height:500px) {
+  .wb-app-window #view-terminal .quick-drawer>.aura-operations {
+    inset:auto 0 0; height:100%; max-height:100%;
+  }
+  #view-terminal #terminal-sidebar #sidebar-target { margin:0 6px; }
+}

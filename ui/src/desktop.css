@@ -254,3 +254,96 @@ html.wb-desktop{--masthead-height:49px}
  .wb-app-window .aura-status{grid-area:4/1/5/-1;align-self:start;gap:1px 8px}
  .wb-app-window .aura-status>:is(code,span:not(.p-tag,[title])){max-width:100%}
 }
+
+/* Grouped terminal windows: the preview and close affordance are separate controls. */
+.wb-window-picker{display:flex;gap:8px;width:max-content;max-width:calc(100vw - 18px);padding:8px;border-radius:16px;box-shadow:0 12px 36px #162b4b38;overscroll-behavior:contain}
+.wb-window-picker[hidden]{display:none}
+.wb-picker-row{position:relative;display:block;flex:0 0 clamp(118px,29vw,166px);min-width:0}
+.wb-picker-row>.wb-picker-select{display:grid;gap:6px;width:100%;padding:5px;text-align:left;border-radius:11px;background:transparent;border:1px solid transparent}
+.wb-picker-row>.wb-picker-select:is(:hover,[aria-current=true]){background:var(--panel,var(--paper));border-color:var(--line)}
+.wb-picker-thumb{height:77px;overflow:hidden;border:1px solid #7183a690;border-radius:7px;background:#161e2e}
+.wb-picker-thumb-header{height:12px;border-bottom:1px solid #ffffff20;background:#333e55}
+.wb-picker-thumb-header::before{content:"";display:block;width:4px;height:4px;margin:4px 0 0 5px;border-radius:50%;background:#ff766e;box-shadow:6px 0 #fac654,12px 0 #57cc83}
+.wb-picker-thumb-panes{display:flex;gap:1px;height:64px;background:#3c4960}
+.wb-picker-thumb-pane{flex:1;background:#172033;padding:8px}
+.wb-picker-thumb-pane::before{content:"";display:block;width:72%;height:20px;background:repeating-linear-gradient(0deg,transparent 0 4px,#a7c1ed65 4px 5px);border-radius:1px}
+.wb-picker-caption{display:grid;gap:1px;padding:0 3px 2px}
+.wb-picker-caption strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.wb-picker-caption small{color:var(--muted);font-size:10px}
+.wb-picker-row>.wb-picker-close{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:28px;height:28px;min-width:0;min-height:0;padding:0;border:1px solid #ffffff55;border-radius:50%;background:#26334b;color:white;font-size:17px}
+.wb-picker-row>.wb-picker-close:hover{background:#a52435}
+
+/* The front window owns active state; hover, focus and pressed never reuse it. */
+.wb-desktop .navigation#workbench-navigation button{position:relative;border:1px solid transparent;background:transparent;box-shadow:none}
+.wb-desktop .navigation#workbench-navigation button:hover:not(:disabled){background:color-mix(in srgb,var(--ink) 6%,transparent);border-color:transparent}
+.wb-desktop .navigation#workbench-navigation button[aria-current=page]{color:var(--primary);background:color-mix(in srgb,var(--primary) 13%,var(--paper));border-color:color-mix(in srgb,var(--primary) 22%,transparent)}
+.wb-green-group{position:relative;display:flex;align-items:center;gap:1px}
+.wb-green-options{position:absolute;z-index:30;inset:100% 0 auto auto;width:max-content;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--paper);box-shadow:0 7px 14px #18294730}
+.wb-green-options>button{min-height:30px;padding:2px 8px;background:transparent;color:var(--ink)}
+.wb-green-options>button:hover{background:var(--surface)}
+/* Frozen Cove 1.14 icon art; fixed icon cells stay the same size in either locale. */
+.wb-desktop .navigation#workbench-navigation button{display:grid;place-items:center;width:48px;min-width:0;min-height:44px;height:46px;padding:2px 5px 5px;border-radius:10px}
+.wb-desktop .navigation#workbench-navigation button::before{content:none}
+.wb-dock-icon,.wb-dock-icon svg{display:block;width:34px;height:34px;pointer-events:none}
+.wb-desktop .navigation#workbench-navigation button[aria-current=page]::after{content:"";position:absolute;width:4px;height:4px;border-radius:50%;bottom:2px;left:calc(50% - 2px);background:currentColor;pointer-events:none}
+@media(max-height:445px){.wb-desktop .navigation#workbench-navigation button{width:42px;min-height:32px;height:35px}.wb-dock-icon,.wb-dock-icon svg{width:27px;height:27px}}
+#wb-cove-wallpaper{display:none;position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.wb-desktop:not(.wb-entry) #wb-cove-wallpaper{display:block}
+.wb-desktop.theme-dark #wb-cove-wallpaper{filter:brightness(.56) saturate(.78)}
+.wb-desktop .navigation#workbench-navigation{background:color-mix(in srgb,var(--paper) 80%,transparent);backdrop-filter:blur(18px) saturate(115%)}
+.wb-desktop-language{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:2px 5px;border-radius:7px;border:1px solid var(--line);background:var(--paper);white-space:nowrap}
+.wb-desktop .wb-desktop-language select{appearance:none;background:transparent;min-height:23px;min-width:0;border:0;box-shadow:none;padding:0 12px 0 0;font:inherit;font-size:11px;color:var(--ink)}
+.wb-desktop-language::after{content:'⌄';pointer-events:none;margin-left:-13px;font-size:10px;color:var(--muted)}
+.wb-language-badge{display:grid;place-items:center;min-width:18px;height:17px;border-radius:4px;background:var(--primary-soft);color:var(--primary);font-size:9px;font-weight:700}
+.wb-desktop .wb-desktop-language:focus-within{outline:2px solid var(--primary);outline-offset:2px}
+.wb-dual-wrap{container-type:inline-size;min-width:0}
+.wb-dual{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}
+.wb-dual-pane{min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--paper);overflow:hidden;display:flex;flex-direction:column}
+.wb-dual-pane>header{padding:6px 8px;background:var(--surface);border-bottom:1px solid var(--line);font-weight:650}
+.wb-dual-local>p,.wb-dual-local>footer,.wb-dual-picked{margin:0;padding:7px 8px;font-size:12px}
+.wb-dual-local>p{color:var(--muted)}
+.wb-dual-local>button{align-self:start;margin:3px 8px}
+.wb-dual-local footer{display:grid;gap:3px;margin-top:auto}
+.wb-dual-picked{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px}
+.wb-dual-picked strong,.wb-dual-local footer code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-dual-mode{display:none;gap:4px;margin-bottom:5px}
+.wb-dual-mode button[aria-pressed=true]{background:var(--primary-soft);color:var(--primary)}
+@container (max-width:500px){
+ .wb-dual{grid-template-columns:minmax(0,1fr)}
+ .wb-dual-mode{display:flex}
+ .wb-dual[data-file-side=local] .wb-dual-remote,.wb-dual[data-file-side=remote] .wb-dual-local{display:none}
+}
+.wb-file-stage{position:absolute;z-index:90;inset:1% 1% 4%;isolation:isolate;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;background:var(--paper);box-shadow:0 14px 38px #152d4a45;overflow:hidden}
+.wb-file-stage .wb-window-title{padding-inline:12px}
+.wb-file-stage .wb-window-title button{min-height:29px;padding:0 7px}
+.wb-file-stage .wb-file-body{flex:1;overflow:auto;padding:8px}
+.wb-file-stage .aura-files{display:block}
+.wb-file-stage .wb-dual{min-height:220px}
+.wb-file-stage .wb-dual-mode{display:none}
+.wb-file-stage .wb-dual[data-file-side] .wb-dual-local,.wb-file-stage .wb-dual[data-file-side] .wb-dual-remote{display:flex}
+.wb-file-stage .wb-dual{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:1346px){
+ .wb-file-review .wb-file-stage{left:auto;width:402px}
+ .wb-file-review .wb-file-origin{left:1%!important;right:calc(1% + 414px)!important;width:auto!important;translate:none!important}
+ .wb-file-review .wb-app-window:not(.wb-file-origin){visibility:hidden}
+}
+@media(max-width:1345px){
+ .wb-file-review .wb-app-window{visibility:hidden}
+}
+.wb-file-stage .wb-dual-remote .file-item:not(.folder-item){
+ display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:3px 5px;align-items:center;
+}
+.wb-file-stage .wb-dual-remote .file-name{grid-column:2 / -1;min-width:0}
+.wb-file-stage .wb-dual-remote .file-size{grid-column:2}
+.wb-file-stage .wb-dual-remote .file-item>.p-button{grid-column:3;min-width:0}
+.wb-dual-local .p-button{white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:center;justify-content:center}
+@media(max-width:360px){
+ .wb-desktop .masthead-tools{gap:3px}
+ .wb-desktop .masthead-tools .wb-desktop-language{padding-inline:2px}
+ .wb-desktop .masthead-tools .wb-desktop-language select{max-width:71px}
+ .wb-file-stage .wb-dual{gap:4px}
+ .wb-file-stage .wb-file-body{padding:5px}
+ .wb-file-stage .wb-dual-pane .file-path{display:flex}
+ .wb-file-stage .wb-dual-pane .file-path input{width:100%;min-width:0}
+ .wb-file-stage .wb-dual-pane :is(.file-navigation,.file-actions){flex-wrap:wrap}
+}

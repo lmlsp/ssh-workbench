@@ -6,7 +6,7 @@ import InputText from 'primevue/inputtext';
 import ProgressBar from 'primevue/progressbar';
 import Select from 'primevue/select';
 
-const props=defineProps({language:{type:String,default:'zh-CN'},overlayHost:{type:String,default:'body'}, state:Object, visible:Boolean, controls:{type:Object,required:true} });
+const props=defineProps({language:{type:String,default:'zh-CN'},overlayHost:{type:String,default:'body'}, state:Object, visible:Boolean, fileWindow:Boolean, transferHost:{type:String,default:'#aura-transfers'}, controls:{type:Object,required:true} });
 const t=(zh,en)=>props.language==='en-US'?en:zh;
 const folders=reactive(new Map());
 const locations=new Map();
@@ -25,9 +25,29 @@ const visibleEntries=computed(()=>{
   const entries=folder.value?.entries||[];
   return showHidden.value?entries:entries.filter(entry=>!entry.name.startsWith('.'));
 });
+// File views are remounted on Escape. A directory listing may be shared,
+// but the user's reading position belongs to one terminal and account.
+const remoteList=ref(null);
+const fileOffsets=new Map();
+const listKey=computed(()=>{
+  const view=folder.value;
+  if(!props.visible||view?.loading||!view?.directory||view.terminal!==props.state?.terminalId)return null;
+  return JSON.stringify([view.terminal,scope.value,view.directory,showHidden.value]);
+});
+function rememberListOffset(event){
+  const list=event.currentTarget, key=listKey.value;
+  if(!key||list!==remoteList.value||!list.clientHeight)return;
+  fileOffsets.delete(key);
+  if(fileOffsets.size>=64)fileOffsets.delete(fileOffsets.keys().next().value);
+  fileOffsets.set(key,list.scrollTop);
+}
+watch(()=>props.state?.loggedIn,active=>{if(!active)fileOffsets.clear();});
+watch([remoteList,listKey],([list,key])=>{
+  if(list&&key)list.scrollTop=fileOffsets.get(key)||0;
+},{flush:'post'});
 const pathInput=ref('');
 const breadcrumbNav=ref(null);
-const fileInput=ref(null);
+const fileInput=ref(null), stagedFile=ref(null), fileSide=ref('remote');
 const transferPanel=ref(false);
 const apiError=ref('');
 const dialog=ref(null);
@@ -37,27 +57,35 @@ const submitting=ref(false);
 const recovering=ref(false);
 const fileBlock=computed(()=>{
   const state=props.state;
-  if(!state?.terminalId)return {title:'先打开一个终端',detail:'在左侧「服务器」选择连接，登录后即可操作文件。'};
-  if(state.terminalClosed)return {title:'终端已断开',detail:'请切换到已连接的终端，或从「服务器」重新打开连接。'};
-  if(folder.value?.loading)return {title:'正在读取目录…'};
-  if(state.monitoring)return {title:'正在采集服务器指标',detail:'采集完成后会自动恢复文件操作。'};
-  if(state.fileTransfer)return {title:'此终端正在传输文件',detail:'传输完成后即可操作，也可在底部「传输」面板取消。'};
+  if(!state?.terminalId)return {title:t('先打开一个终端','Open a terminal first'),detail:t('在左侧「服务器」选择连接，登录后即可操作文件。','Choose a connection on the left and sign in to manage files.')};
+  if(state.terminalClosed)return {title:t('终端已断开','Terminal disconnected'),detail:t('请切换到已连接的终端，或从「服务器」重新打开连接。','Switch to a connected terminal or reconnect from Servers.')};
+  if(folder.value?.loading)return {title:t('正在读取目录…','Loading folder…')};
+  if(state.monitoring)return {title:t('正在采集服务器指标','Collecting server metrics'),detail:t('采集完成后会自动恢复文件操作。','File actions will resume when collection finishes.')};
+  if(state.fileTransfer)return {title:t('此终端正在传输文件','File transfer in progress'),detail:t('传输完成后即可操作，也可在底部「传输」面板取消。','Wait for the transfer or cancel it in Transfers.')};
   if(state.automation){
-    if(state.automation.phase==='stopping')return {title:'正在退出自动化…',detail:'完成后会自动更新可用操作。'};
-    return {title:'自动化流程仍占用此终端',detail:`「${state.automation.name}」${state.automation.phase==='paused'?'已暂停':'正在执行'}。退出后将放弃剩余步骤，当前命令会留在终端。`,leave:true};
+    if(state.automation.phase==='stopping')return {title:t('正在退出自动化…','Leaving workflow…'),detail:t('完成后会自动更新可用操作。','Available actions will update automatically.')};
+    return {title:t('自动化流程仍占用此终端','A workflow is using this terminal'),detail:t(
+      `「${state.automation.name}」${state.automation.phase==='paused'?'已暂停':'正在执行'}。退出后将放弃剩余步骤，当前命令会留在终端。`,
+      `“${state.automation.name}” is ${state.automation.phase==='paused'?'paused':'running'}. Leaving skips the remaining steps and keeps the current command in the terminal.`
+    ),leave:true};
   }
-  if(!state.user)return {title:'正在连接或等待登录',detail:state.inputNotice||'请在终端完成登录，出现命令提示符后即可操作文件。'};
-  if(!state.filesReady)return {title:'终端正在执行命令或等待输入',detail:state.inputNotice||'请在终端完成当前操作，或切换到其它空闲终端。'};
+  if(!state.user)return {title:t('正在连接或等待登录','Connecting or waiting for sign-in'),detail:state.inputNotice||t('请在终端完成登录，出现命令提示符后即可操作文件。','Finish signing in. Files become available at the shell prompt.')};
+  if(!state.filesReady)return {title:t('终端正在执行命令或等待输入','Terminal busy or waiting for input'),detail:state.inputNotice||t('请在终端完成当前操作，或切换到其它空闲终端。','Finish the current operation or switch to an idle terminal.')};
   return null;
 });
 let resolveClose;
-let uploadDestination;
+
 let updating=false;
 let timer;
-const statusText={running:'传输中',succeeded:'完成',cancelled:'已取消',failed:'失败',conflict:'文件冲突'};
+const statusText=computed(()=>({
+  running:t('传输中','Transferring'),succeeded:t('完成','Complete'),cancelled:t('已取消','Cancelled'),
+  failed:t('失败','Failed'),conflict:t('文件冲突','File conflict')
+}));
+const percent=job=>Math.min(100,Math.max(0,Math.floor((Number(job.transferred)||0)/Number(job.size)*100)))||0;
 const activeCount=computed(()=>[...jobs.values()].filter(job=>!job.released||job.status==='running').length);
 const canBrowse=computed(()=>props.state?.filesReady&&!folder.value?.loading);
-const canTransfer=computed(()=>canBrowse.value&&Boolean(folder.value?.directory));
+const pendingPath=computed(()=>Boolean(folder.value?.directory)&&pathInput.value!==folder.value.directory);
+const canTransfer=computed(()=>canBrowse.value&&Boolean(folder.value?.directory)&&!pendingPath.value);
 const breadcrumbs=computed(()=>{
   const parts=(folder.value?.directory||'').split('/').filter(Boolean);
   return [{name:'/',path:'/'},...parts.map((name,i)=>({name,path:'/'+parts.slice(0,i+1).join('/')}))];
@@ -121,13 +149,17 @@ async function browse(directory) {
     locations.set(locationKey(destination.terminal,destination.scope),{terminalDirectory,directory:result.directory});
     if(sameTarget(destination)&&destination.terminal===props.state?.terminalId)pathInput.value=result.directory;
   }catch(error){
-    view.error=error.message;
+    const previous=view.directory;
+    if(sameTarget(destination)&&destination.terminal===props.state?.terminalId)pathInput.value=previous||'';
+    view.error=previous
+      ? t(`无法打开 ${directory}，仍在查看 ${previous}。`,`Could not open ${directory}. Still viewing ${previous}.`)
+      : error.message;
   }finally{
     view.loading=false;
   }
 }
 
-watch([scope,()=>props.state?.terminalId],()=>{pathInput.value=folder.value?.directory||''; apiError.value='';});
+watch([scope,()=>props.state?.terminalId],()=>{pathInput.value=folder.value?.directory||''; apiError.value=''; stagedFile.value=null;});
 watch([()=>folder.value?.directory,()=>props.visible],()=>{
   const nav=breadcrumbNav.value;
   if(nav)nav.scrollLeft=nav.scrollWidth;
@@ -215,16 +247,22 @@ async function sendFile(job,file) {
   }finally{await updateJobs();}
 }
 
-function openPicker() {
-  uploadDestination=target(folder.value.directory);
-  fileInput.value.click();
+const chooseButton=ref(null);
+function openPicker(){fileInput.value?.click();}
+async function clearStaged(){
+  stagedFile.value=null;
+  await nextTick();
+  chooseButton.value?.$el.focus({preventScroll:true});
 }
-
-function chooseFile(event) {
-  const file=event.target.files[0];
-  event.target.value='';
-  if(file&&uploadDestination)void prepareUpload(file,uploadDestination);
-  uploadDestination=null;
+function chooseFile(event){
+  const file=event.target.files[0];event.target.value='';
+  if(file)stagedFile.value=file;
+}
+function uploadStaged(){
+  if(!stagedFile.value||!canTransfer.value)return;
+  const file=stagedFile.value, destination=target(folder.value.directory);
+  stagedFile.value=null;
+  void prepareUpload(file,destination);
 }
 
 async function download(entry) {
@@ -265,10 +303,18 @@ async function saveFolder() {
 }
 
 function closeDialog(confirmed=false) {
-  const resolver=resolveClose;
+  const resolver=resolveClose, closing=dialog.value;
   resolveClose=undefined;
   dialog.value=null;
   resolver?.(confirmed);
+  // Cancel only the conflict decision. Keep the explicitly chosen local
+  // file if this is still the original session, so another folder can be
+  // chosen without repeating the system picker. Nothing is auto-submitted.
+  if(closing?.type==='conflict'&&sameTarget(closing.destination)&&
+      closing.destination.terminal===props.state?.terminalId&&props.visible){
+    stagedFile.value=closing.file;
+    void nextTick(()=>chooseButton.value?.$el.focus({preventScroll:true}));
+  }
 }
 
 watch(activeCount,count=>{
@@ -291,7 +337,8 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-  <section v-if="visible" class="aura-files" :aria-label="t('远程文件','Remote files')">
+  <Teleport defer to="#wb-file-body" :disabled="!fileWindow">
+  <section v-if="visible" class="aura-files" :aria-label="t('文件管理','File manager')">
     <div v-if="fileBlock" class="file-availability" role="status">
       <strong>{{ fileBlock.title }}</strong>
       <p v-if="fileBlock.detail">{{ fileBlock.detail }}</p>
@@ -302,11 +349,37 @@ onBeforeUnmount(()=>{
               size="small" @update:modelValue="controls.focusTerminal($event)" />
     </div>
     <p v-if="apiError||folder?.error" class="file-error" role="alert">{{ apiError||folder.error }}</p>
-    <template v-if="scope">
+    <div v-if="scope" class="wb-dual-wrap">
+      <div class="wb-dual-mode" role="group" :aria-label="t('文件面板','File pane')">
+        <button type="button" :aria-pressed="fileSide==='local'" @click="fileSide='local'">{{ t('本地','Local') }}</button>
+        <button type="button" :aria-pressed="fileSide==='remote'" @click="fileSide='remote'">{{ t('远程','Remote') }}</button>
+      </div>
+      <div class="wb-dual" :data-file-side="fileSide">
+      <section class="wb-dual-pane wb-dual-local" :aria-label="t('本地文件','Local files')">
+        <header>{{ t('本地文件','Local files') }}</header>
+        <p>{{ t('仅显示你选择的文件，不浏览本机目录。','Only files you choose appear here.') }}</p>
+        <Button ref="chooseButton" :label="t('选择本地文件','Choose local file')" size="small" severity="secondary" outlined @click="openPicker"/>
+        <input ref="fileInput" type="file" hidden @change="chooseFile">
+        <div v-if="stagedFile" class="wb-dual-picked">
+          <strong dir="auto" role="status" :title="stagedFile.name">{{ stagedFile.name }}</strong><small>{{ bytes(stagedFile.size) }}</small>
+          <Button :label="t('移除','Remove')" size="small" severity="secondary" text @click="clearStaged"/>
+        </div>
+        <p v-else>{{ t('尚未选择文件','No file selected') }}</p>
+        <footer>
+          <Button :label="t('上传到远程目录','Upload to remote folder')" size="small" :disabled="!stagedFile||!canTransfer" @click="uploadStaged"/>
+          <code v-if="folder?.directory" :title="folder.directory">{{ folder.directory }}</code>
+        </footer>
+      </section>
+      <section class="wb-dual-pane wb-dual-remote" :aria-label="t('远程文件','Remote files')">
+      <header>{{ t('远程文件','Remote files') }}</header>
       <div class="file-target">
         <strong>{{ state.terminalName }} <span>· {{ state.user }}</span></strong>
         <button class="terminal-directory" :disabled="!canBrowse" :title="state.directory"
+                :aria-label="t('终端目录','Terminal directory')+' '+state.directory"
                 @click="browse(state.directory)">
+          <svg class="file-tool-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <rect x="1.5" y="3" width="17" height="14" rx="3"/><path d="m5 7 3 3-3 3m5 0h4"/>
+          </svg>
           <span>{{ t('终端目录','Terminal directory') }}</span>
           <code>{{ state.directory }}</code>
         </button>
@@ -315,6 +388,7 @@ onBeforeUnmount(()=>{
         <InputText v-model="pathInput" size="small" :aria-label="t('服务器目录路径','Server directory path')" :placeholder="t('输入目录路径','Enter directory path')" spellcheck="false"/>
         <Button type="submit" :label="t('前往','Go')" size="small" severity="secondary" outlined :disabled="!canBrowse||!pathInput"/>
       </form>
+      <p v-if="pendingPath&&!folder?.loading" class="wb-file-path-notice">{{ t('先确认目录，再传输或新建。','Open the directory before transferring or creating files.') }}</p>
       <nav v-if="folder?.directory" ref="breadcrumbNav" class="file-breadcrumbs" :aria-label="t('当前目录','Current directory')">
         <template v-for="(part,index) in breadcrumbs" :key="part.path">
           <span v-if="index>1" aria-hidden="true">/</span>
@@ -323,20 +397,27 @@ onBeforeUnmount(()=>{
         </template>
       </nav>
       <div class="file-navigation">
-        <Button :label="t('上一级','Parent')" size="small" severity="secondary" text :disabled="!canBrowse||breadcrumbs.length<2"
-                @click="browse(breadcrumbs.at(-2).path)"/>
-        <Button :label="t('home目录','Home')" size="small" severity="secondary" text :disabled="!canBrowse||!folder?.home"
-                @click="browse(folder.home)"/>
-        <Button :label="t('刷新','Refresh')" size="small" severity="secondary" text :disabled="!canBrowse"
-                @click="browse(folder?.directory||state.directory)"/>
+        <Button :aria-label="t('上一级','Parent')" :title="t('上一级','Parent')" size="small" severity="secondary" text
+                :disabled="!canBrowse||breadcrumbs.length<2" @click="browse(breadcrumbs.at(-2).path)">
+          <svg class="file-tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 6-6 6 6m-6-6v12"/></svg>
+          <span>{{ t('上一级','Parent') }}</span>
+        </Button>
+        <Button :aria-label="t('主目录','Home')" :title="t('主目录','Home')" size="small" severity="secondary" text
+                :disabled="!canBrowse||!folder?.home" @click="browse(folder.home)">
+          <svg class="file-tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m2 9 8-7 8 7m-14-2v10h4v-6h4v6h4V7"/></svg>
+          <span>{{ t('主目录','Home') }}</span>
+        </Button>
+        <Button :aria-label="t('刷新','Refresh')" :title="t('刷新','Refresh')" size="small" severity="secondary" text
+                :disabled="!canBrowse" @click="browse(folder?.directory||state.directory)">
+          <svg class="file-tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a7 7 0 1 0 0 6m0-10v5h-5"/></svg>
+          <span>{{ t('刷新','Refresh') }}</span>
+        </Button>
         <label class="file-hidden-toggle"><input v-model="showHidden" type="checkbox">{{ t('显示隐藏文件','Show hidden files') }}</label>
       </div>
       <div class="file-actions">
-        <Button :label="t('上传文件','Upload file')" size="small" :disabled="!canTransfer" @click="openPicker"/>
-        <input ref="fileInput" type="file" hidden @change="chooseFile">
         <Button :label="t('新建文件夹','New folder')" size="small" severity="secondary" outlined :disabled="!canTransfer" @click="createFolder"/>
       </div>
-      <ul v-if="visibleEntries.length" class="file-list" :aria-label="t('目录内容','Directory contents')">
+      <ul v-if="visibleEntries.length" ref="remoteList" class="file-list" @scroll.passive="rememberListOffset" :aria-label="t('目录内容','Directory contents')">
         <li v-for="entry in visibleEntries" :key="entry.name">
           <button v-if="entry.kind==='directory'" class="file-item folder-item" :disabled="!canBrowse" :title="entry.name"
                   @click="browse(pathFor(folder.directory,entry.name))">
@@ -352,10 +433,13 @@ onBeforeUnmount(()=>{
         </li>
       </ul>
       <p v-else-if="folder?.directory&&!folder.loading" class="aura-empty">{{ folder.entries.length?t('此目录仅含隐藏项目。','This directory contains only hidden entries.'):t('这个目录是空的。','This directory is empty.') }}</p>
-    </template>
+      </section>
+      </div>
+    </div>
   </section>
+  </Teleport>
 
-  <Teleport defer to="#aura-transfers">
+  <Teleport defer :to="transferHost">
     <section class="file-dock" :aria-label="t('文件传输','File transfers')">
       <Button class="file-dock-toggle" :label="t('传输','Transfers')" size="small" severity="secondary" text
               :aria-expanded="transferPanel" aria-controls="file-jobs"
@@ -367,14 +451,14 @@ onBeforeUnmount(()=>{
         <p v-if="!jobs.size" class="aura-empty">{{ t('上传或下载时，可以在这里查看进度。','Uploads and downloads appear here.') }}</p>
         <article v-for="job in [...jobs.values()].reverse()" :key="job.id" class="file-job">
           <div class="file-job-details">
-            <strong :title="job.name">{{ job.direction==='upload'?'上传':'下载' }} · {{ job.name }}</strong>
+            <strong :title="job.name">{{ job.direction==='upload'?t('上传','Upload'):t('下载','Download') }} · {{ job.name }}</strong>
             <code :title="pathFor(job.directory,job.name)">{{ job.server }} · {{ job.user }} · {{ pathFor(job.directory,job.name) }}</code>
           </div>
           <div class="file-job-progress">
-            <ProgressBar v-if="job.status==='running'&&job.size" :value="Math.floor(job.transferred/job.size*100)"
-                         :showValue="false" :aria-label="job.name+' 传输进度'"/>
-            <small>{{ statusText[job.status] }}<template v-if="job.status==='running'&&job.size">
-              · {{ bytes(job.transferred) }} / {{ bytes(job.size) }}</template></small>
+            <ProgressBar v-if="job.status==='running'&&job.size" :value="percent(job)"
+                         :showValue="false" :aria-label="job.name+t(' 传输进度',' transfer progress')"/>
+            <small class="file-job-status" :data-status="job.status" :role="job.status==='running'?undefined:'status'">{{ statusText[job.status]||t('等待状态','Waiting for status') }}<template v-if="job.size && ['running','succeeded'].includes(job.status)">
+              · {{ job.status==='succeeded'?bytes(job.size):percent(job)+'% · '+bytes(job.transferred)+' / '+bytes(job.size) }}</template></small>
             <small v-if="job.error" class="file-error">{{ job.error }}</small>
           </div>
           <Button v-if="job.status==='running'&&!job.released" :label="t('取消传输','Cancel transfer')" size="small" severity="secondary" text @click="cancel(job)"/>
@@ -384,10 +468,10 @@ onBeforeUnmount(()=>{
   </Teleport>
 
   <Dialog :appendTo="overlayHost" :visible="Boolean(dialog)" modal :closable="!submitting" :dismissableMask="false"
-          :header="dialog?.type==='close'?'关闭终端':dialog?.type==='conflict'?(dialog.version?'目标目录已有同名文件':'原文件已移除'):'新建文件夹'"
+          :header="dialog?.type==='close'?t('关闭终端','Close terminal'):dialog?.type==='conflict'?(dialog.version?t('目标目录已有同名文件','File already exists'):t('原文件已移除','Original file removed')):t('新建文件夹','New folder')"
           :style="{width:'min(30rem, 93vw)'}" @update:visible="visible=>{if(!visible)closeDialog();}">
     <template v-if="dialog?.type==='close'">
-      <p>关闭 {{ dialog.server }} 会中断正在进行的文件传输。</p>
+      <p>{{ t(`关闭 ${dialog.server} 会中断正在进行的文件传输。`,`Closing ${dialog.server} will interrupt the transfer.`) }}</p>
     </template>
     <template v-else-if="dialog">
       <p class="file-dialog-path">
@@ -395,7 +479,7 @@ onBeforeUnmount(()=>{
         <code>{{ dialog.type==='conflict'?pathFor(dialog.destination.directory,dialog.name):dialog.destination.directory }}</code>
       </p>
       <form id="file-name-form" class="file-dialog-field" @submit.prevent="dialog.type==='mkdir'?saveFolder():prepareUpload(dialog.file,dialog.destination,field)">
-        <label for="file-new-name">{{ dialog.type==='mkdir'?'文件夹名称':'另存的文件名' }}</label>
+        <label for="file-new-name">{{ dialog.type==='mkdir'?t('文件夹名称','Folder name'):t('另存的文件名','Save as') }}</label>
         <InputText v-model="field" id="file-new-name" :disabled="submitting" autocomplete="off"/>
       </form>
     </template>
@@ -409,9 +493,11 @@ onBeforeUnmount(()=>{
         <Button :label="t('取消','Cancel')" severity="secondary" text :disabled="submitting" @click="closeDialog()"/>
         <Button v-if="dialog.type==='conflict'" :label="t('覆盖原文件','Overwrite file')" severity="danger" outlined :disabled="submitting||!dialog.version"
                 @click="prepareUpload(dialog.file,dialog.destination,dialog.name,dialog.version)"/>
-        <Button type="submit" form="file-name-form" :label="dialog.type==='mkdir'?'创建':dialog.version?'改名上传':'上传'" :loading="submitting"
+        <Button type="submit" form="file-name-form" :label="dialog.type==='mkdir'?t('创建','Create'):dialog.version?t('改名上传','Rename and upload'):t('上传','Upload')" :loading="submitting"
                 :disabled="!field||dialog.type==='conflict'&&dialog.version&&field===dialog.name"/>
       </template>
     </template>
   </Dialog>
 </template>
+
+<style src="./file-polish.css"></style>

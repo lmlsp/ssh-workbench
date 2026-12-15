@@ -62,8 +62,8 @@ try {
   if(stored&&typeof stored==='object'&&!Array.isArray(stored))savedLayout=stored;
 }catch{}
 const leftView=ref(['servers','files','monitor'].includes(savedLayout.leftView)?savedLayout.leftView:'servers');
-const minimumWidths={left:200,right:220};
-const defaultWidths={left:310,right:325};
+const minimumWidths={left:200,right:280};
+const defaultWidths={left:264,right:312};
 const terminalMinimum=354, dividerWidth=10, maximumSideWidth=680;
 const sides=['left','right'];
 function initialPanelWidth(side,index) {
@@ -76,6 +76,16 @@ function initialPanelWidth(side,index) {
   return defaultWidths[side];
 }
 const panelWidths=ref({left:initialPanelWidth('left',0),right:initialPanelWidth('right',2)});
+const fileViewport=ref(false);
+const updateFileViewport=event=>{
+  fileViewport.value=event.detail===true;
+  if(fileViewport.value&&narrow.value){
+    connectionsOpen.value=false;
+    if(state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
+  }
+};
+onMounted(()=>window.addEventListener('wb:file-viewport',updateFileViewport));
+onBeforeUnmount(()=>window.removeEventListener('wb:file-viewport',updateFileViewport));
 const dock=ref(null), dockWidth=ref(0), draggedWidths=shallowRef(null);
 let dockObserver, resizeSession, resizeFrame=0;
 const savedSide=['commands','flows','history'].includes(savedLayout.side)?savedLayout.side:'flows';
@@ -110,8 +120,14 @@ function connectionPinned(connection){return Boolean(state.value?.pinnedItems?.i
 const operationTab={root:{'aria-controls':'sidebar-content'}};
 let unsubscribe;
 
-const visibleSides=computed(()=>sides.filter(side=>side==='left'?connectionsOpen.value:operationsVisible.value));
-const sideRoom=computed(()=>Math.max(0,dockWidth.value-terminalMinimum-visibleSides.value.length*dividerWidth));
+// A second terminal can make this window narrow on a wide screen. Use the
+// measured opening; showing a drawer must never resize the terminal columns.
+const quickDrawer=computed(()=>dockWidth.value<1100);
+const visibleSides=computed(()=>sides.filter(side=>side==='left'?connectionsOpen.value:operationsVisible.value&&!quickDrawer.value));
+const sideRoom=computed(()=>{
+  const reserved=operationsVisible.value&&!quickDrawer.value?490:terminalMinimum;
+  return Math.max(0,dockWidth.value-reserved-visibleSides.value.length*dividerWidth);
+});
 const displayedWidths=computed(()=>{
   if(draggedWidths.value)return draggedWidths.value;
   const visible=visibleSides.value;
@@ -227,8 +243,14 @@ function updateViewport(event) {
 }
 function setNarrow(value){
   if(value===narrow.value)return;
-  narrowConnections.value=false;narrow.value=value;
-  if(state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
+  const open=operationsVisible.value;
+  narrowConnections.value=false;
+  narrow.value=value;
+  if(value)props.controls.setSidebarOpen(open);
+  else{
+    operationsOpen.value=open;
+    if(state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
+  }
 }
 async function focusPrimaryPane(event){
   if(!narrow.value||(!connectionsOpen.value&&!operationsVisible.value))return;
@@ -242,6 +264,17 @@ async function toggleConnections() {
   if(narrow.value&&connectionsOpen.value&&state.value?.sidebarOpen)props.controls.setSidebarOpen(false);
   await nextTick();
   document.getElementById(connectionsOpen.value?'collapse-connections':'expand-connections')?.focus();
+}
+async function dismissShortcuts(event) {
+  if(event.defaultPrevented||event.isComposing||!operationsVisible.value||document.querySelector('dialog[open],.p-dialog-mask'))return;
+  // Only consume Escape from this panel, never from an active shell.
+  event.preventDefault();
+  event.stopPropagation();
+  const primary=props.controls.desktopPrimary?.();
+  await toggleOperations();
+  if(primary&&primary===props.controls.desktopPrimary?.()&&state.value?.loggedIn){
+    props.controls.desktopFocus?.(primary,true);
+  }
 }
 async function toggleOperations() {
   const open=!operationsVisible.value;
@@ -358,7 +391,7 @@ onBeforeUnmount(()=>{
             aria-controls="aura-connections" aria-expanded="false" @click="toggleConnections">
       <span aria-hidden="true">›</span>
     </Button>
-    <div ref="dock" class="aura-splitter" :class="{'is-resizing':draggedWidths}" :style="dockStyle">
+    <div ref="dock" class="aura-splitter" :class="{'is-resizing':draggedWidths,'quick-drawer':quickDrawer,'quick-with-left':!narrow&&connectionsOpen}" :style="dockStyle">
       <div v-show="connectionsOpen" id="aura-connections" class="aura-panel aura-connections">
         <div class="aura-pane-title">
           <Button id="collapse-connections" class="aura-collapse-toggle" size="small" severity="secondary" text
@@ -391,7 +424,7 @@ onBeforeUnmount(()=>{
           </div>
           <p v-if="!connections.length" class="aura-empty">{{ serverSearch?localized('没有匹配的连接。','No matching connections.'):localized('添加 SSH 连接后，可以在这里打开终端。','Add an SSH connection to open a terminal here.') }}</p>
         </div>
-        <Files :language="uiLanguage" :overlay-host="overlayTarget" :state="state" :controls="controls" :visible="leftView==='files'&&connectionsOpen" />
+        <Files :language="uiLanguage" :overlay-host="overlayTarget" :state="state" :controls="controls" :visible="fileViewport||(leftView==='files'&&connectionsOpen)" :file-window="fileViewport" :transfer-host="fileViewport?'#wb-file-transfers':'#aura-transfers'" />
         <Monitor :language="uiLanguage" v-if="leftView==='monitor'&&connectionsOpen" :controls="controls" :visible="Boolean(state?.workspace)" />
       </div>
       <div v-if="!narrow&&connectionsOpen" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
@@ -430,12 +463,12 @@ onBeforeUnmount(()=>{
         </div>
         <div class="aura-terminal-body" ref="terminalDock"></div>
       </div>
-      <div v-if="!narrow&&operationsVisible" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
+      <div v-if="!quickDrawer&&operationsVisible" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
            aria-label="调整右侧面板宽度" aria-controls="terminal-sidebar" :aria-valuemin="minimumWidths.right"
            :aria-valuemax="limitWidth('right',maximumSideWidth,displayedWidths.left)" :aria-valuenow="displayedWidths.right"
            @pointerdown="beginPanelResize('right',$event)" @pointermove="movePanelResize" @pointerup="finishPanelResize"
            @pointercancel="finishPanelResize" @lostpointercapture="finishPanelResize" @keydown="resizeWithKey('right',$event)"></div>
-      <div v-show="operationsVisible" class="aura-panel aura-operations">
+      <div v-show="operationsVisible" class="aura-panel aura-operations" @keydown.esc="dismissShortcuts">
         <div ref="operationsDock" class="aura-operation-body"></div>
       </div>
     </div>
@@ -454,9 +487,9 @@ onBeforeUnmount(()=>{
   <Teleport to="#aura-operation-tabs">
     <Tabs :value="state?.side||'flows'" class="aura-operation-tabs" @update:value="controls.showSide($event)">
       <TabList>
-        <Tab value="commands" :pt="operationTab">快捷指令</Tab>
-        <Tab value="flows" :pt="operationTab">自动化流程</Tab>
-        <Tab value="history" :pt="operationTab">执行记录</Tab>
+        <Tab value="commands" :pt="operationTab">{{ localized('指令','Commands') }}</Tab>
+        <Tab value="flows" :pt="operationTab">{{ localized('流程','Workflows') }}</Tab>
+        <Tab value="history" :pt="operationTab">{{ localized('终端历史','Terminal history') }}</Tab>
       </TabList>
     </Tabs>
   </Teleport>
@@ -469,3 +502,5 @@ onBeforeUnmount(()=>{
     <span v-if="state?.terminalStatus" class="aura-terminal-status">{{ terminalStatus }}</span>
   </footer>
 </template>
+
+<style src="./shortcuts.css"></style>

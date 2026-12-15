@@ -542,7 +542,7 @@ class TerminalWorkspace {
     this.splitLayout.bind(root);
     this.splitLayout.reconcile([...this.panels.keys()]);
     const desktop=window.workbenchDesktop;
-    desktop?.reconcileWindows?.(this.panels,this.selected);
+    this.primaryViewId=desktop?.reconcileWindows?.(this.panels,this.selected)??this.primaryViewId;
     const activePanel=this.active();
     const primaryIds=[...this.panels.keys()].filter(id=>!desktop||desktop.owns(id));
     if(primaryIds.includes(this.selected))this.primaryViewId=this.selected;

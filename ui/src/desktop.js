@@ -4,6 +4,9 @@ import { additionalLabels } from './desktop-language.js';
 
 const $ = (selector, root=document) => root.querySelector(selector);
 const apps={terminal:['终端','Terminal','›_'],library:['指令库','Library','▤'],'run-log':['执行日志','Run history','≡'],servers:['服务器','Servers','▥']};
+const dockPaint={terminal:['#44505f','#1b2333','<path d="m12 15 6.5 5L12 25m10 1h10" fill="none" stroke="#f0f8ff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'],library:['#79aef6','#3966bf','<path d="M21 13c-3-2.8-6.6-3.4-10-2.3v18c3.4-1 7-.6 10 2 3-2.6 6.6-3 10-2v-18c-3.4-1.1-7-.5-10 2.3Z" fill="#f8fbff"/><path d="M21 13v16m-7-13h4m-4 4h4m6-4h4m-4 4h4" fill="none" stroke="#5488ca" stroke-width="1.25" stroke-linecap="round"/>'],logs:['#f8fafc','#cfdce8','<rect x="11" y="8" width="20" height="26" rx="4" fill="white"/><path d="M12 12a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v3H12Z" fill="#4e91de"/><path d="M15 19h12m-12 4h12m-12 4h8" stroke="#465d75" stroke-width="1.45" stroke-linecap="round"/>'],servers:['#78c7bf','#277d82','<rect x="9" y="10" width="24" height="9" rx="3" fill="#f2fffd"/><rect x="9" y="22" width="24" height="9" rx="3" fill="#ccf0ea"/><path d="M14 14.5h.1m-.1 12h.1m4-12h10m-10 12h10" stroke="#3c8f8e" stroke-width="1.7" stroke-linecap="round"/>']};
+const dockSvg=n=>{const [a,b,g]=dockPaint[n];return '<svg class="icon" viewBox="0 0 42 42" aria-hidden="true"><defs><linearGradient id="badge-'+n+'" x2="0" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient></defs><rect x="1.2" y="1.2" width="39.6" height="39.6" rx="10" fill="url(#badge-'+n+')" stroke="#fff" stroke-opacity=".53"/>'+g+'</svg>'};
+const dockIcons={terminal:'terminal',library:'library','run-log':'logs',servers:'servers'};
 const strings={
   ...additionalLabels,
   '已打开终端':'Open terminals','当前服务器面板':'Current server panel','当前服务器操作':'Current server actions',
@@ -71,25 +74,74 @@ export function installDesktop(controls){
   remember();
  });
  let seq=1,front='terminal',depth=1, scoped=false, dragId=null, restoreFocus=null, inPage=null;
+ let lastPickerClose=null;
+ let fileSource=null,fileTrigger=null;
+ const fileStage=box('wb-file-stage');fileStage.hidden=true;fileStage.id='wb-file-stage';fileStage.tabIndex=-1;
+ fileStage.setAttribute('role','region');
+ const filesHead=box('wb-window-title');
+ const filesTitle=document.createElement('strong');filesTitle.id='wb-file-title';filesHead.append(filesTitle);
+ const filesClose=action('返回原终端','Return to terminal','×',()=>closeFiles());filesHead.append(filesClose);
+ const filesBody=box('wb-file-body');filesBody.id='wb-file-body';
+ const fileTransfers=box('wb-file-transfers');fileTransfers.id='wb-file-transfers';
+ fileStage.setAttribute('aria-labelledby',filesTitle.id);fileStage.append(filesHead,filesBody,fileTransfers);root.append(fileStage);
+ function closeFiles(focus=true){
+  if(!fileSource)return;
+  fileSource.frame.classList.remove('wb-file-origin');root.classList.remove('wb-file-review');
+  fileStage.hidden=true;const target=fileTrigger;const session=sessionOf(fileSource);
+  fileSource=null;fileTrigger=null;
+  window.dispatchEvent(new CustomEvent('wb:file-viewport',{detail:false}));resize();
+  if(focus&&session&&controls.desktopHas(session))requestAnimationFrame(()=>{if(!fileSource&&!root.hidden&&controls.desktopHas(session))controls.desktopFocus(session,true)});
+  else if(focus&&target?.isConnected)target.focus({preventScroll:true});
+ }
+ function openFiles(f,button){
+  if(fileSource===f){closeFiles();return;}
+  if(fileSource)closeFiles(false);
+  if(inPage)leaveFull(false);
+  activate(f,false);
+  fileSource=f;fileTrigger=button;fileSource.frame.classList.add('wb-file-origin');root.classList.add('wb-file-review');
+  fileStage.hidden=false;
+  window.dispatchEvent(new CustomEvent('wb:file-viewport',{detail:true}));resize();
+  fileStage.focus({preventScroll:true});
+ }
  const picker=box('wb-window-picker');picker.hidden=true;picker.id='wb-window-picker';picker.setAttribute('role','group');
  nav.after(picker);
  const locale=document.createElement('label');locale.className='wb-desktop-language';
  const select=document.createElement('select'), modalSelect=document.createElement('select');
+ const languageBadge=document.createElement('span'), reviewBadge=document.createElement('span');
+ for(const badge of [languageBadge,reviewBadge]){badge.className='wb-language-badge';badge.setAttribute('aria-hidden','true')}
+ let languageMode='auto';
+ function autoLanguage(){return /^zh(?:-|$)/i.test(navigator.language)?'zh-CN':'en-US';}
  for(const item of [select,modalSelect]){
-  item.add(new Option('简体中文','zh-CN'));item.add(new Option('English','en-US'));
+  item.add(new Option('跟随系统','auto'));item.add(new Option('简体中文','zh-CN'));item.add(new Option('English','en-US'));
  }
- locale.append(select);$('.masthead-tools').prepend(locale);
- const reviewLanguage=locale.cloneNode(false);reviewLanguage.append(modalSelect);
+ locale.append(languageBadge,select);$('.masthead-tools').prepend(locale);
+ const reviewLanguage=locale.cloneNode(false);reviewLanguage.append(reviewBadge,modalSelect);
  $('#parameters-form').prepend(reviewLanguage);
- try{language=localStorage.getItem('ssh-workbench.interface-language.v1')==='en-US'?'en-US':'zh-CN'}catch{}
- select.value=language;
+ try{
+  const saved=localStorage.getItem('ssh-workbench.interface-language.v1');
+  if(['zh-CN','en-US'].includes(saved))languageMode=saved;
+ }catch{}
+ language=languageMode==='auto'?autoLanguage():languageMode;
+ select.value=languageMode;
  function relabel(){
   document.documentElement.lang=language;
   picker.setAttribute('aria-label',localText('选择终端窗口','Choose terminal window'));
-  for(const item of [select,modalSelect]){item.value=language;item.setAttribute('aria-label',translate('语言'))}
+  filesTitle.textContent=localText('双栏文件','File transfer');
+  filesClose.ariaLabel=filesClose.title=localText('返回原终端','Return to terminal');
+  for(const item of [select,modalSelect]){
+   item.value=languageMode;
+   item.options[0].text=localText('跟随系统','System');
+   item.setAttribute('aria-label',localText('语言','Language'));
+   item.parentElement.title=localText('语言','Language')+' · '+item.selectedOptions[0].text;
+  }
+  for(const badge of [languageBadge,reviewBadge])badge.textContent=localText('中','EN');
   translateStatic(document);
   for(const [id,[zh,en,icon]] of Object.entries(apps)){
-   const b=$('[data-view="'+id+'"]',nav);b.dataset.icon=icon;b.textContent=localText(zh,en);b.setAttribute('aria-label',localText(zh,en));b.title=localText(zh,en);
+   const b=$('[data-view="'+id+'"]',nav);
+   if(!b.querySelector('.wb-dock-icon')){
+    const badge=box('wb-dock-icon');badge.setAttribute('aria-hidden','true');badge.innerHTML=dockSvg(dockIcons[id]);b.replaceChildren(badge);
+   }
+   b.setAttribute('aria-label',localText(zh,en));b.title=localText(zh,en);
    frames.get(id).name.textContent=localText(zh,en);
   }
   for(const f of frames.values()){
@@ -101,7 +153,7 @@ export function installDesktop(controls){
   }
  }
  select.onchange=modalSelect.onchange=event=>{
-  language=event.currentTarget.value;try{localStorage.setItem('ssh-workbench.interface-language.v1',language)}catch{}
+  languageMode=event.currentTarget.value;language=languageMode==='auto'?autoLanguage():languageMode;try{localStorage.setItem('ssh-workbench.interface-language.v1',languageMode)}catch{}
   relabel();window.dispatchEvent(new CustomEvent('wb:presentation-language',{detail:language}));
   if(!picker.hidden)drawPicker(false);
  };
@@ -114,9 +166,21 @@ export function installDesktop(controls){
   f.frame.hidden=true;f.frame.dataset.window=id;f.frame.tabIndex=-1;f.frame.setAttribute('role','region');f.title.append(f.name);
   const lights=box('wb-window-buttons');
   if(id!=='terminal')lights.append(action('关闭窗口','Close window','×',()=>close(f)));
-  f.full=action('全屏窗口','Full screen window','↗',()=>full(f));lights.append(action('最小化窗口','Minimize window','−',()=>minimize(f)),f.full);
-  const fill=action('填充工作区','Fill workspace','□',()=>{f.filled=!f.filled;paint();resize()});
-  fill.className='wb-fill';lights.append(fill);
+  const green=box('wb-green-group'),options=box('wb-green-options');
+  const menu=action('窗口显示选项','Window display options','⌄',()=>setMenu(options.hidden));menu.setAttribute('aria-expanded','false');
+  options.hidden=true;
+  function setMenu(show){options.hidden=!show;menu.setAttribute('aria-expanded',String(show))}
+  f.full=action('全屏窗口','Full screen window','↗',()=>{setMenu(false);full(f)});
+  const fill=action('填充工作区','Fill workspace','',()=>{
+   f.filled=!f.filled;setMenu(false);paint();resize();f.full.focus({preventScroll:true});
+  });
+  options.append(fill);green.append(f.full,menu,options);
+  f.full.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'&&matchMedia('(hover:hover)').matches&&!inPage)setMenu(true)});
+  green.addEventListener('pointerleave',()=>{if(!options.contains(document.activeElement))setMenu(false)});
+  green.addEventListener('focusout',e=>{if(!green.contains(e.relatedTarget))setMenu(false)});
+  green.addEventListener('keydown',e=>{if(e.key==='Escape'&&!options.hidden){setMenu(false);menu.focus();e.stopPropagation();e.preventDefault()}});
+  f.viewOptions=()=>{const label=f.filled?localText('还原窗口','Restore window'):localText('填充工作区','Fill workspace');fill.textContent=fill.ariaLabel=fill.title=label; if(inPage||f.frame.hidden||front!==f.id)setMenu(false);};
+  lights.append(action('最小化窗口','Minimize window','−',()=>minimize(f)),green);
   if(ids){
    f.serial=seq;
    f.tabs=box('wb-float-tabs');f.content=box('wb-float-terminals');
@@ -130,6 +194,10 @@ export function installDesktop(controls){
     if(contextVisible(id))move(id,null);
    });
    lights.append(f.add);
+  }
+  if(id==='terminal'||ids){
+   const files=action('双栏文件','File transfer','⇆',()=>openFiles(f,files));
+   lights.append(files);
   }
   f.title.append(lights);f.frame.append(f.title,section);root.append(f.frame);frames.set(id,f);
   f.frame.addEventListener('pointerdown',event=>{
@@ -178,6 +246,14 @@ export function installDesktop(controls){
   const y=Math.max(0,Math.min(root.clientHeight-node.offsetHeight,f.position?.y??node.offsetTop));
   node.style.translate=(x-node.offsetLeft)+'px '+(y-node.offsetTop)+'px';
  }
+ root.addEventListener('dragover',event=>{
+  if(dragId&&wide()&&!inPage&&event.target===root)event.preventDefault();
+ });
+ root.addEventListener('drop',event=>{
+  if(!dragId||!wide()||inPage||event.target!==root)return;
+  event.preventDefault();
+  const id=dragId;dragId=null;move(id,null);
+ });
  for(const id of Object.keys(apps))makeFrame(id,$('#view-'+id));
  function wide(){return root.clientWidth>=900}
  function terminalFrame(f){return f?.id==='terminal'||Boolean(f?.ids)}
@@ -230,11 +306,18 @@ export function installDesktop(controls){
  function paint(){
   const compact=!wide(), hidden=root.hidden;
   root.classList.toggle('wb-compact',compact);
+  const activeFrame=frames.get(front);
+  const app=!hidden&&activeFrame?.open&&!activeFrame.min?(terminalFrame(activeFrame)?'terminal':front):null;
+  for(const button of nav.querySelectorAll('[data-view]')){
+   if(button.dataset.view===app)button.setAttribute('aria-current','page');
+   else button.removeAttribute('aria-current');
+  }
   for(const f of frames.values()){
    const visible=!hidden&&f.open&&!f.min&&(!compact||front===f.id)&&(!inPage||inPage===f);
    f.frame.hidden=!visible;f.frame.inert=!visible;
    f.full.title=f.full.ariaLabel=inPage===f?localText('退出全屏','Exit full screen'):localText('全屏窗口','Full screen window');
    f.full.textContent=inPage===f?'↙':'↗';
+   f.viewOptions();
    f.section.hidden=!visible;
    f.section.inert=visible&&front!==f.id&&!terminalFrame(f);
    f.frame.classList.toggle('is-front',front===f.id);
@@ -246,6 +329,7 @@ export function installDesktop(controls){
  }
  function resize(){requestAnimationFrame(()=>controls.desktopRelayout())}
  function raise(f){
+  if(fileSource&&fileSource!==f)closeFiles(false);
   if(inPage&&inPage!==f)leaveFull(false);
   front=f.id;f.open=true;f.min=false;f.order=++depth;paint();
  }
@@ -292,6 +376,7 @@ export function installDesktop(controls){
   $('[data-view="'+(terminalFrame(exclude)?'terminal':exclude.id)+'"]',nav)?.focus({preventScroll:true});
  }
  function minimize(f){
+  if(fileSource===f)closeFiles(false);
   if(inPage===f)leaveFull(false);
   f.min=true;if(front===f.id)fallback(f);else{
    paint();resize();
@@ -303,6 +388,7 @@ export function installDesktop(controls){
   }
  }
  function close(f){
+  if(fileSource===f)closeFiles(false);
   if(inPage===f)leaveFull(false);
   if(f.ids){
    const active=front===f.id;
@@ -336,10 +422,10 @@ export function installDesktop(controls){
   relabel();activate(to,false);controls.desktopFocus(id,true);
  }
  function reconcileWindows(panels,selected){
-  livePanels=panels;
+  livePanels=panels;let restoredPrimary;
   // Late application mounting after the initial authenticated refresh.
   if(!restored&&!root.hidden){
-   restoreWindows(panels,selected);
+   restoredPrimary=restoreWindows(panels,selected);
    if(restoringFront&&front==='terminal')raise(restoringFront);
    restoringFront=null;
   }
@@ -348,9 +434,11 @@ export function installDesktop(controls){
    if(inPage===f)leaveFull(false);
    const active=front===f.id;discardFrame(f);if(active)raise(frames.get(groupOf.get(selected)||'terminal'));
   }
+  return restoredPrimary;
  }
  function project(panels,selected){
   const shown=[];
+  if(fileSource&&(!fileSource.open||fileSource.min||groupOf.get(selected)&&groupOf.get(selected)!==fileSource.id||fileSource.ids&&!fileSource.ids.includes(selected)))closeFiles(false);
   frames.get('terminal').add.disabled=!contextVisible(controls.desktopPrimary());
   for(const f of frames.values()){
    if(!f.ids)continue;
@@ -387,23 +475,52 @@ export function installDesktop(controls){
   for(const node of [...root.children])if(!wanted.has(node))node.remove();
   for(let i=0;i<desired.length;i++)if(root.children[i]!==desired[i])root.insertBefore(desired[i],root.children[i]||null);
  }
- function drawPicker(focus=true){
+ function drawPicker(focus=true,preferred=null){
+  const focusedId=document.activeElement?.closest('.wb-picker-row')?.dataset.windowChoice;
+  const keepClose=Boolean(document.activeElement?.classList.contains('wb-picker-close'));
   const choices=[...frames.values()].filter(f=>terminalFrame(f)&&f.open);
   picker.replaceChildren(...choices.map(f=>{
-   const row=box('wb-picker-row');
-   const pick=action('切换终端窗口','Switch terminal window',f.name.textContent+(f.min?localText(' · 已最小化',' · Minimized'):''),()=>activate(f));
-   pick.title=pick.ariaLabel=pick.textContent+(front===f.id?localText(' · 当前窗口',' · Current window'):'');
+   const row=box('wb-picker-row');row.dataset.windowChoice=f.id;
+   const name=f.name.textContent;
+   const status=f.min?localText('已最小化','Minimized'):front===f.id?localText('当前窗口','Current window'):localText('打开','Open');
+   const pick=action('切换终端窗口','Switch terminal window','',e=>{
+    if(e.detail>1&&lastPickerClose&&performance.now()-lastPickerClose.time<500&&Math.hypot(e.clientX-lastPickerClose.x,e.clientY-lastPickerClose.y)<6)return;
+    activate(f);
+   });
+   pick.className='wb-picker-select';
+   pick.title=pick.ariaLabel=name+' · '+status;
    if(front===f.id)pick.setAttribute('aria-current','true');
-   row.append(pick);
-   if(f.ids)row.append(action('关闭窗口：'+f.name.textContent,'Close window: '+f.name.textContent,'×',()=>{
-    close(f);
-    if([...frames.values()].filter(x=>terminalFrame(x)&&x.open).length>1)drawPicker();
-    else hidePicker(true);
-   }));
+   // A structural thumbnail, never a copy of terminal output, commands, or account data.
+   const thumb=box('wb-picker-thumb');thumb.setAttribute('aria-hidden','true');
+   const chrome=box('wb-picker-thumb-header');const panes=box('wb-picker-thumb-panes');
+   const num=f.ids?.length||[...(livePanels?.keys()||[])].filter(id=>!groupOf.has(id)).length;
+   const split=f.ids?f.tiled:!!f.frame.querySelector('.terminal-split');
+   for(let i=0;i<(split?Math.min(Math.max(num,1),3):1);i++)panes.append(box('wb-picker-thumb-pane'));
+   thumb.append(chrome,panes);
+   const caption=box('wb-picker-caption');const label=document.createElement('strong');
+   const state=document.createElement('small');label.textContent=f.ids?(localText('终端 ','#')+f.serial):name;state.textContent=status;
+   caption.append(label,state);pick.append(thumb,caption);row.append(pick);
+   if(f.ids){
+    const x=action('关闭窗口：'+name,'Close window: '+name,'×',event=>{
+     if(event.detail>1&&lastPickerClose&&performance.now()-lastPickerClose.time<500&&Math.hypot(event.clientX-lastPickerClose.x,event.clientY-lastPickerClose.y)<6)return;
+     lastPickerClose=event.detail?{time:performance.now(),x:event.clientX,y:event.clientY}:null;
+     const index=choices.indexOf(f);
+     close(f);
+     const remaining=[...frames.values()].filter(x=>terminalFrame(x)&&x.open);
+     if(remaining.length>1)drawPicker(true,remaining[Math.min(index,remaining.length-1)].id);
+     else hidePicker(true);
+    });
+    x.className='wb-picker-close';row.append(x);
+   }
    return row;
   }));
   picker.hidden=false;$('[data-view="terminal"]',nav).setAttribute('aria-expanded','true');
-  if(focus)picker.querySelector('button')?.focus({preventScroll:true});
+  if(focus||focusedId){
+   const id=preferred||focusedId||front;
+   const row=[...picker.children].find(item=>item.dataset.windowChoice===id)||picker.firstElementChild;
+   const target=(keepClose&&!preferred&&row?.querySelector('.wb-picker-close'))||row?.querySelector('.wb-picker-select');
+   target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
  }
  const terminal=$('[data-view="terminal"]',nav);
  terminal.setAttribute('aria-controls',picker.id);terminal.setAttribute('aria-expanded','false');
@@ -419,8 +536,20 @@ export function installDesktop(controls){
   if(!picker.hidden&&!picker.contains(e.target)&&!terminal.contains(e.target))hidePicker();
  });
  picker.addEventListener('keydown',e=>{
+  if(['ArrowRight','ArrowLeft','Home','End'].includes(e.key)){
+   const tabs=[...picker.querySelectorAll('.wb-picker-select')],at=tabs.indexOf(document.activeElement);
+   if(at<0)return;
+   const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(at+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;
+   tabs[next]?.focus({preventScroll:true});tabs[next]?.closest('.wb-picker-row')?.scrollIntoView({inline:'nearest',block:'nearest'});
+   e.preventDefault();
+  }
   if(e.key==='Tab')requestAnimationFrame(()=>{if(!picker.contains(document.activeElement))hidePicker()});
  });
+ document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&fileSource&&picker.hidden&&!root.hidden&&!e.defaultPrevented&&!document.querySelector('dialog[open],.p-dialog:not([hidden])')){
+   closeFiles();e.preventDefault();e.stopPropagation();
+  }
+ },true);
  document.addEventListener('keydown',e=>{
   if(root.hidden)return;
   if(e.key==='Escape'&&!picker.hidden){hidePicker(true);e.preventDefault();return}
@@ -437,6 +566,7 @@ export function installDesktop(controls){
   restoreFocus=null;
  }
  function full(f){
+  if(fileSource)closeFiles(false);
   if(inPage===f){leaveFull();return}
   hidePicker();
   if(front!==f.id)activate(f,false);
@@ -459,7 +589,7 @@ export function installDesktop(controls){
   $('#aura-tools').inert=!loggedIn;
   document.documentElement.classList.toggle('wb-entry',!loggedIn);
   if(!loggedIn){
-   hidePicker();dragId=null;leaveFull(false);
+   hidePicker();closeFiles(false);dragId=null;leaveFull(false);
    // Both surfaces start hidden while the existing login check is pending.
    // Clear only on an explicit sign-out / settled sign-in screen.
    if(scoped||!$('#login').hidden){

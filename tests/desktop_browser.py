@@ -3,6 +3,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -104,7 +105,7 @@ def run(t,w):
   assert ext.locator('.terminal-tab').count()==2
   ext.get_by_role('button',name='Minimize window').click()
   l('[data-view="terminal"]').click()
-  l('#wb-window-picker').get_by_text('Terminal window 2',exact=False).first.click()
+  l('#wb-window-picker').get_by_role('button',name=re.compile(r'^Terminal window 2')).click()
   assert ext.is_visible()
   ext.get_by_role('button',name='Full screen window').click()
   t.wait_for_timeout(150)

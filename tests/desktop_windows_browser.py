@@ -3,7 +3,7 @@
 Run after the normal UI build. No live account, backend or terminal input.
 """
 import json
-from desktop_browser import CHROME, ORIGIN, IDS, fake, sync_playwright
+from desktop_browser import ASSETS, CHROME, ORIGIN, IDS, fake, sync_playwright
 
 MAIN = '[data-window="terminal"]'
 EXTRA = '[data-window="terminal-2"]'
@@ -86,6 +86,9 @@ def grouped(t, narrow):
     t.locator(DOCK).click()
     labels = t.locator(PICKER + ' button').evaluate_all('nodes=>nodes.map(n=>n.ariaLabel)')
     assert len(labels) == len(set(labels)) == 5, labels
+    # Picker initially focuses the active window. Home reaches the first
+    # preview; reverse Tab from this boundary dismisses the popup.
+    t.keyboard.press('Home')
     t.keyboard.press('Shift+Tab')
     t.locator(PICKER).wait_for(state='hidden')
     t.locator(DOCK).click()
@@ -190,7 +193,14 @@ def reconciliation(t, responses, state):
     t.locator('#terminal-tabs .terminal-tab-label').last.click()
     target(t, 4, MAIN)
     pick(t, 2)
-    t.reload()
+    # Delay only the local desktop asset until the normal session response
+    # has been rendered, exercising both halves of restoration deterministically.
+    held=[]
+    t.route(ORIGIN+'/vendor/workspace.js',lambda route: held.append(route),times=1)
+    t.reload(wait_until='commit')
+    t.wait_for_function("window.workbenchControls?.desktopSession() && !document.querySelector('#workspace').hidden")
+    assert held
+    held[0].fulfill(body=ASSETS['/vendor/workspace.js'].read_bytes(),content_type='text/javascript')
     target(t, 2, EXTRA)
     assert t.locator(EXTRA + ' .terminal-card:visible').count() == 2
     assert t.locator(MAIN + ' .terminal-card:visible').get_attribute('data-session') == IDS[3]
@@ -236,6 +246,41 @@ def check(browser, task, width, *args):
         t.close()
 
 
+def grouped_keyboard(t):
+    login(t)
+    detach(t)
+    minimize(t, EXTRA)
+    target(t, 2, MAIN)
+    third='[data-window="terminal-3"]'
+    detach(t)
+    minimize(t, third)
+    target(t, 3, MAIN)
+    minimize(t, MAIN)
+    assert not t.locator('#workbench-navigation [aria-current]').count()
+    t.locator(DOCK).focus()
+    t.keyboard.press('Enter')
+    t.keyboard.press('End')
+    t.wait_for_function('document.activeElement.closest(".wb-picker-row")?.dataset.windowChoice==="terminal-3"')
+    t.keyboard.press('Enter')
+    target(t, 2, third, True)
+    t.locator(DOCK).click()
+    t.wait_for_function('document.activeElement.closest(".wb-picker-row")?.dataset.windowChoice==="terminal-3"')
+    t.keyboard.press('Tab')
+    t.keyboard.press('Enter')
+    t.locator(third).wait_for(state='detached')
+    assert t.locator(PICKER).is_visible()
+    assert t.evaluate("document.activeElement.matches('.wb-picker-select')")
+    t.keyboard.press('Escape')
+    assert t.locator(DOCK).evaluate('e=>e===document.activeElement')
+    pick(t, 1)
+    menu=button(t, MAIN, 'Window display options')
+    if t.viewport_size['width']>500:menu.hover()
+    menu.click()
+    button(t, MAIN, 'Fill workspace').click()
+    assert not t.evaluate('Boolean(document.fullscreenElement)') and t.locator(DOCK).is_visible()
+    print('PASS all minimized, keyboard End, select, close, and explicit Fill',t.viewport_size['width'],flush=True)
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=CHROME,args=['--disable-gpu'])
@@ -245,4 +290,5 @@ if __name__ == '__main__':
         check(browser,fullscreen,1440,False)
         check(browser,geometry,1440)
         check(browser,reconciliation,1440)
+        for width in (1363,390,320):check(browser,grouped_keyboard,width)
         browser.close()

@@ -184,7 +184,14 @@ function operationRow(collection,item,manage=false) {
   }
   launch.dataset.runLaunch='';
   actions.push(launch);
-  const entry=row(item.name,detail,actions);
+  // The shortcuts header already names the active server and login. Only
+  // collapse *matching* metadata; keep other accounts and switches explicit.
+  const sameLogin=!manage&&target&&!target.meta.closed&&item.connection===target.connectionId
+    &&!item.switchTo&&identity&&identity===target.packet?.context?.user;
+  const secondary=sameLogin?[item.type==='ssh'?'':item.type,
+    collection==='flows'?ux(`${item.steps.length} 步`,`${item.steps.length} step${item.steps.length===1?'':'s'}`):''].filter(Boolean).join(' · '):detail;
+  const entry=row(item.name,secondary,actions);
+  if(!manage)entry.firstElementChild.title=detail;
   entry.dataset.catalogEntry=item.id;
   if(Number.isSafeInteger(item.acceptedCount)&&item.acceptedCount>=0){
     const count=document.createElement('small');count.className='wb-accepted-count';
@@ -341,7 +348,7 @@ function show(view) {
   state.view=view; sessionStorage.setItem('workbenchView',view);
   if(window.workbenchDesktop)window.workbenchDesktop.reveal(view);
   else $$('.view').forEach(node=>{node.hidden=node.id!=='view-'+view;});
-  $$('.navigation button').forEach(node=>node.dataset.view===view?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
+  if(!window.workbenchDesktop)$$('.navigation button').forEach(node=>node.dataset.view===view?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
   workspace.visible=window.workbenchDesktop?.terminalVisible()??view==='terminal'; workspace.layout();
   if(view==='run-log')void loadRunLog();
   if(view==='library')renderLibrary();
