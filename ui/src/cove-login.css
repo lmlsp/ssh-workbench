@@ -1,0 +1,170 @@
+/* Cove's entry surface has no app chrome. Keep everything scoped: the
+   workspace, the native form submission and the language menu are shared. */
+html.wb-desktop.wb-entry,
+html.wb-desktop.wb-entry body {
+  overflow:auto;
+  min-height:100dvh;
+}
+.wb-desktop.wb-entry body {
+  display:flow-root;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+.wb-desktop.wb-entry #wb-cove-wallpaper { display:block; }
+.wb-desktop.wb-entry .topbar {
+  position:absolute;
+  inset:0 0 auto;
+  height:34px;
+  background:#ecf6fc42;
+  border:0;
+  box-shadow:none;
+  backdrop-filter:none;
+}
+.wb-desktop.wb-entry .topbar .bar-inner {
+  min-height:45px;
+  padding:0 clamp(14px,4vw,42px);
+}
+.wb-desktop.wb-entry .topbar .brand { display:none; }
+.wb-desktop.wb-entry .masthead-tools .wb-desktop-language {
+  position:relative;
+  display:grid;
+  place-items:center;
+  padding:0;
+  width:36px;
+  height:35px;
+  border-radius:8px;
+  background:var(--paper);
+  border:1px solid var(--line);
+  color:var(--ink);
+}
+.wb-desktop.wb-entry .wb-desktop-language::after { content:none; }
+.wb-desktop.wb-entry .wb-language-badge {
+  min-width:21px;
+  height:17px;
+  border:1px solid currentColor;
+  border-radius:5px;
+  background:none;
+  font-size:10px;
+  color:inherit;
+}
+.wb-desktop.wb-entry .masthead-tools .wb-desktop-language select {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  font-size:16px;
+  opacity:0;
+}
+.wb-desktop.wb-entry:not(.theme-dark) :is(#login,.topbar) {
+  --ink:#1d2027;
+  --surface:#f5f6f8;
+  --paper:#fff;
+  --line:#e1e5eb;
+  --muted:#565f72;
+  --primary:#005fcf;
+}
+.wb-desktop.wb-entry #login:not([hidden]) {
+  position:relative;
+  width:min(460px,calc(100% - 32px));
+  margin:clamp(66px,18vh,187px) auto max(24px,env(safe-area-inset-bottom));
+  padding:clamp(22px,6vw,40px);
+  border:1px solid var(--line);
+  border-radius:21px;
+  background:var(--paper);
+  color:var(--ink);
+  box-shadow:0 24px 64px #142c4933;
+}
+#login .wb-login-mark {
+  display:grid;
+  place-items:center;
+  width:48px;
+  height:48px;
+  margin-bottom:20px;
+  border-radius:13px;
+  background:var(--surface);
+  color:var(--primary);
+}
+#login .wb-login-mark svg { width:30px; height:30px; }
+#login .wb-login-brand {
+  margin:0 0 8px;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:650;
+  letter-spacing:.02em;
+}
+#login #login-title {
+  margin:0;
+  font-size:clamp(24px,5vw,30px);
+  line-height:1.14;
+  letter-spacing:-.025em;
+  text-wrap:balance;
+}
+#login #login-form {
+  margin-top:23px;
+  grid-template-columns:minmax(0,1fr);
+  gap:6px;
+}
+#login #login-form label { font-size:13px; color:var(--ink); font-weight:600; }
+#login #login-form input {
+  min-height:44px;
+  padding:8px 12px;
+  font-size:16px;
+  border-radius:11px;
+  color:var(--ink);
+  border:1px solid var(--control-line);
+  background:var(--surface);
+}
+#login #username { margin-bottom:7px; }
+#login #login-error { margin:4px 0 0; overflow-wrap:anywhere; font-size:13px; }
+#login #login-form button[type=submit] {
+  width:100%;
+  min-height:44px;
+  margin:12px 0 0;
+  border-radius:11px;
+  border-color:transparent;
+  background:#0769e4;
+  color:#fff;
+  font-weight:650;
+  box-shadow:0 2px 4px #0b64cc1a,inset 0 .5px #ffffff55;
+}
+#login #login-form button[type=submit]:hover:not(:disabled) { background:#065cc8; }
+#login #login-form button[type=submit]:active:not(:disabled) { background:#074eab; }
+#login #login-form input:focus {
+  border-color:var(--primary);
+  background:var(--paper);
+  outline:2px solid var(--primary);
+  outline-offset:-2px;
+}
+#login #login-form button:focus-visible,
+.wb-desktop.wb-entry .wb-desktop-language:focus-within {
+  outline:2px solid var(--primary);
+  outline-offset:3px;
+}
+@media (max-width:600px) {
+  .wb-desktop.wb-entry .topbar { height:45px; background:var(--surface); }
+}
+@media (max-height:650px) {
+  .wb-desktop.wb-entry #login:not([hidden]) {
+    margin-top:clamp(54px,calc(100dvh - 476px),96px);
+    padding:22px;
+  }
+  #login #login-form { margin-top:16px; }
+}
+@media (max-height:495px) {
+  .wb-desktop.wb-entry #login:not([hidden]) {
+    display:grid;
+    grid-template-columns:40px minmax(0,1fr);
+    column-gap:10px;
+    padding:16px;
+    margin:50px auto 12px;
+  }
+  #login .wb-login-mark { grid-row:1 / 3; margin:0; width:40px; height:40px; }
+  #login .wb-login-brand { margin:0; line-height:1.25; }
+  #login #login-title { font-size:21px; }
+  #login #login-form { grid-column:1 / -1; margin-top:12px; gap:4px; }
+}
+@media (max-height:405px) and (min-width:500px) {
+  #login #login-form { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:12px; }
+  #login #login-form label { grid-row:1; }
+  #login #login-form input { grid-row:2; margin:0; }
+  #login #login-form :is(button,#login-error) { grid-column:1 / -1; }
+}

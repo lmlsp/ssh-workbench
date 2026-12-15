@@ -162,9 +162,12 @@ def geometry(t):
     detach(t)
     frame = t.locator(MAIN)
     before = frame.bounding_box()
-    t.mouse.move(before['x'] + 16, before['y'] + 16)
+    title=frame.locator('.wb-window-title > strong').bounding_box()
+    start_x=title['x']+title['width']/2
+    start_y=title['y']+title['height']/2
+    t.mouse.move(start_x,start_y)
     t.mouse.down()
-    t.mouse.move(670, 130, steps=8)
+    t.mouse.move(start_x+560,start_y+45,steps=8)
     t.mouse.up()
     after = frame.bounding_box()
     assert abs(before['width'] - after['width']) <= 1 and after['x'] > before['x'] + 480, (before, after)

@@ -105,6 +105,7 @@ ASSETS = {
     '/vendor/xterm.js': ('node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript; charset=utf-8'),
     '/vendor/xterm.css': ('node_modules/@xterm/xterm/css/xterm.css', 'text/css; charset=utf-8'),
     '/vendor/fit.js': ('node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8'),
+    '/favicon.png': ('favicon.png', 'image/png'),
     '/vendor/workspace.js': ('dist/workspace.js', 'text/javascript; charset=utf-8'),
     '/vendor/workspace.css': ('dist/workspace.css', 'text/css; charset=utf-8'),
 }

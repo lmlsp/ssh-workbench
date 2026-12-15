@@ -4,6 +4,8 @@ import Workspace from './Workspace.vue';
 import { applyWorkspace, workspacePreset } from './appearance.js';
 import './workspace.css';
 import './desktop.css';
+import "./cove-shell.css";
+import "./cove-login.css";
 import { installDesktop } from './desktop.js';
 
 function mountWorkspace() {

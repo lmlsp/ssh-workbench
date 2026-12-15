@@ -12,6 +12,7 @@ export const terminals = [
   {label:'Ubuntu 茄紫', value:'ubuntu'},
   {label:'石墨深色', value:'graphite'},
   {label:'低对比浅色', value:'light'},
+  {label:'Cove 浅色', value:'cove'},
   {label:'自定义', value:'custom'},
 ];
 const storageKey='ssh-workbench.appearance.v1';
@@ -24,8 +25,9 @@ const terminalPresets={
     red:'#cc0000',brightRed:'#ef2929',yellow:'#c4a000',brightYellow:'#fce94f',magenta:'#75507b',brightMagenta:'#ad7fa8'},
   graphite:{...baseDark,background:'#282e34',foreground:'#e4eaf0'},
   light:{...baseLight,background:'#eef3f7',foreground:'#344254'},
+  cove:{...baseLight,background:'#ffffff',foreground:'#29405a'},
 };
-const defaults={workspace:'blue',terminal:'slate',customBackground:terminalPresets.slate.background,customForeground:terminalPresets.slate.foreground};
+const defaults={workspace:'blue',terminal:'cove',customBackground:terminalPresets.cove.background,customForeground:terminalPresets.cove.foreground};
 
 function readSettings(){
   try{

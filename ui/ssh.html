@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>运维工作台</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/ssh.css">
@@ -31,11 +32,21 @@
   </header>
 
   <main id="login" class="login" aria-labelledby="login-title" hidden>
+    <div class="wb-login-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="5" width="18" height="14" rx="3"/>
+        <path d="m7 9 3 3-3 3m6 0h4"/>
+      </svg>
+    </div>
     <p class="wb-login-brand">SSH Workbench</p>
-    <h1 id="login-title">登录工作台</h1><form id="login-form">
-      <label for="username">账号</label><input id="username" name="username" autocomplete="username" value="admin" required>
-      <label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required>
-      <p id="login-error" class="error" role="alert" hidden></p><button class="primary" type="submit">登录</button>
+    <h1 id="login-title">登录工作台</h1>
+    <form id="login-form">
+      <label for="username">账号</label>
+      <input id="username" name="username" autocomplete="username" value="admin" required>
+      <label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button class="primary" type="submit">登录</button>
     </form>
   </main>
 

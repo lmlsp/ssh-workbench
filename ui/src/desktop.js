@@ -9,6 +9,7 @@ const dockSvg=n=>{const [a,b,g]=dockPaint[n];return '<svg class="icon" viewBox="
 const dockIcons={terminal:'terminal',library:'library','run-log':'logs',servers:'servers'};
 const strings={
   ...additionalLabels,
+  'Cove 浅色':'Cove light',
   '已打开终端':'Open terminals','当前服务器面板':'Current server panel','当前服务器操作':'Current server actions',
   '搜索当前服务器的快捷指令或流程':'Search commands or workflows for this server','搜索快捷指令或流程':'Search commands or workflows',
   '本次执行步骤':'Steps in this run','SSH 终端':'SSH terminal',
@@ -80,7 +81,10 @@ export function installDesktop(controls){
  fileStage.setAttribute('role','region');
  const filesHead=box('wb-window-title');
  const filesTitle=document.createElement('strong');filesTitle.id='wb-file-title';filesHead.append(filesTitle);
- const filesClose=action('返回原终端','Return to terminal','×',()=>closeFiles());filesHead.append(filesClose);
+ const fileLights=box('wb-window-buttons wb-traffic');
+ const filesClose=action('返回原终端','Return to terminal','×',()=>closeFiles());
+ filesClose.className='wb-light wb-light-close';fileLights.append(filesClose);
+ filesHead.prepend(fileLights);filesHead.append(box('wb-window-buttons wb-window-tools'));
  const filesBody=box('wb-file-body');filesBody.id='wb-file-body';
  const fileTransfers=box('wb-file-transfers');fileTransfers.id='wb-file-transfers';
  fileStage.setAttribute('aria-labelledby',filesTitle.id);fileStage.append(filesHead,filesBody,fileTransfers);root.append(fileStage);
@@ -147,6 +151,8 @@ export function installDesktop(controls){
   for(const f of frames.values()){
    if(f.ids)f.name.textContent=localText('终端窗口 ','Terminal window ')+f.serial;
    f.frame.setAttribute('aria-label',f.name.textContent);
+   if(f.fileTool)f.fileTool.dataset.short=localText('文件','Files');
+   if(f.id==='terminal'&&f.add)f.add.dataset.short=localText('新窗口','New window');
    for(const b of f.frame.querySelectorAll('button[data-zh]')){
     b.title=localText(b.dataset.zh,b.dataset.en);b.setAttribute('aria-label',b.title);
    }
@@ -164,13 +170,22 @@ export function installDesktop(controls){
  function makeFrame(id,section,ids=null){
   const f={id,section,ids,open:id==='terminal',min:false,filled:false,frame:box('wb-app-window'),title:box('wb-window-title'),name:document.createElement('strong')};
   f.frame.hidden=true;f.frame.dataset.window=id;f.frame.tabIndex=-1;f.frame.setAttribute('role','region');f.title.append(f.name);
-  const lights=box('wb-window-buttons');
-  if(id!=='terminal')lights.append(action('关闭窗口','Close window','×',()=>close(f)));
+  const lights=box('wb-window-buttons wb-traffic'),tools=box('wb-window-buttons wb-window-tools');
+  const closeWindow=action('关闭窗口','Close window','×',()=>close(f));
+  closeWindow.className='wb-light wb-light-close';
+  if(id==='terminal'){
+   closeWindow.disabled=true;
+   closeWindow.dataset.zh='主终端窗口不能关闭，可最小化';
+   closeWindow.dataset.en='Main terminal window cannot be closed; minimize it instead';
+   closeWindow.ariaLabel=closeWindow.title=localText(closeWindow.dataset.zh,closeWindow.dataset.en);
+  }
+  lights.append(closeWindow);
   const green=box('wb-green-group'),options=box('wb-green-options');
   const menu=action('窗口显示选项','Window display options','⌄',()=>setMenu(options.hidden));menu.setAttribute('aria-expanded','false');
   options.hidden=true;
   function setMenu(show){options.hidden=!show;menu.setAttribute('aria-expanded',String(show))}
-  f.full=action('全屏窗口','Full screen window','↗',()=>{setMenu(false);full(f)});
+  f.full=action('全屏窗口','Full screen window','↗',()=>{setMenu(false);full(f)});f.full.className='wb-light wb-light-full';
+  menu.className='wb-window-options-trigger';
   const fill=action('填充工作区','Fill workspace','',()=>{
    f.filled=!f.filled;setMenu(false);paint();resize();f.full.focus({preventScroll:true});
   });
@@ -180,26 +195,27 @@ export function installDesktop(controls){
   green.addEventListener('focusout',e=>{if(!green.contains(e.relatedTarget))setMenu(false)});
   green.addEventListener('keydown',e=>{if(e.key==='Escape'&&!options.hidden){setMenu(false);menu.focus();e.stopPropagation();e.preventDefault()}});
   f.viewOptions=()=>{const label=f.filled?localText('还原窗口','Restore window'):localText('填充工作区','Fill workspace');fill.textContent=fill.ariaLabel=fill.title=label; if(inPage||f.frame.hidden||front!==f.id)setMenu(false);};
-  lights.append(action('最小化窗口','Minimize window','−',()=>minimize(f)),green);
+  const min=action('最小化窗口','Minimize window','−',()=>minimize(f));min.className='wb-light wb-light-min';
+  lights.append(min,green);
   if(ids){
    f.serial=seq;
    f.tabs=box('wb-float-tabs');f.content=box('wb-float-terminals');
    f.split=action('切换窗口分屏','Toggle window split','◫',()=>{f.tiled=!f.tiled;controls.desktopRelayout()});
    f.add=action('将选中会话移到此窗','Move selected session to this window','＋',()=>move(controls.desktopSession(),f.id));
    f.back=action('将本窗会话放回主窗','Return this window’s sessions','↩',()=>close(f));
-   lights.append(f.split,f.add,f.back);f.section.append(f.tabs,f.content);
+   tools.append(f.split,f.add,f.back);f.section.append(f.tabs,f.content);
   }else if(id==='terminal'){
    f.add=action('将所选终端移到新窗口','Move selected terminal to new window','＋',()=>{
     const id=controls.desktopPrimary();
     if(contextVisible(id))move(id,null);
    });
-   lights.append(f.add);
+   tools.append(f.add);
   }
   if(id==='terminal'||ids){
    const files=action('双栏文件','File transfer','⇆',()=>openFiles(f,files));
-   lights.append(files);
+   f.fileTool=files;tools.prepend(files);
   }
-  f.title.append(lights);f.frame.append(f.title,section);root.append(f.frame);frames.set(id,f);
+  f.title.prepend(lights);f.title.append(tools);f.frame.append(f.title,section);root.append(f.frame);frames.set(id,f);
   f.frame.addEventListener('pointerdown',event=>{
    if(event.target.closest('button,input,select,textarea,a,[role="button"]'))return;
    if(front===id)return;

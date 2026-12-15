@@ -123,6 +123,7 @@ let unsubscribe;
 // A second terminal can make this window narrow on a wide screen. Use the
 // measured opening; showing a drawer must never resize the terminal columns.
 const quickDrawer=computed(()=>dockWidth.value<1100);
+const sessionsInSidebar=computed(()=>dockWidth.value>=1040&&connectionsOpen.value&&leftView.value==='servers');
 const visibleSides=computed(()=>sides.filter(side=>side==='left'?connectionsOpen.value:operationsVisible.value&&!quickDrawer.value));
 const sideRoom=computed(()=>{
   const reserved=operationsVisible.value&&!quickDrawer.value?490:terminalMinimum;
@@ -398,12 +399,15 @@ onBeforeUnmount(()=>{
                   aria-label="收起左侧面板" title="收起左侧面板" aria-controls="aura-connections"
                   aria-expanded="true" @click="toggleConnections"><span aria-hidden="true">‹</span></Button>
           <Tabs v-model:value="leftView" class="aura-file-tabs" aria-label="连接区">
-            <TabList><Tab value="servers">服务器</Tab><Tab value="files">文件</Tab><Tab value="monitor">监控</Tab></TabList>
+            <TabList><Tab value="servers">{{ localized('服务器','Servers') }}</Tab><Tab value="files">{{ localized('文件','Files') }}</Tab><Tab value="monitor">{{ localized('监控','Monitor') }}</Tab></TabList>
           </Tabs>
-          <Button v-if="leftView==='servers'" label="添加连接" size="small" severity="secondary" outlined @click="controls.addConnection()" />
+          <Button v-if="leftView==='servers'" :label="localized('添加连接','Add connection')" size="small" severity="secondary" outlined @click="controls.addConnection()" />
+        </div>
+        <div id="cove-session-rail" v-show="sessionsInSidebar">
+          <div class="cove-session-heading">{{ localized('当前会话','Current sessions') }} <span>{{ state?.openCount||0 }}</span></div>
         </div>
         <div v-if="leftView==='servers'" class="aura-connection-search">
-          <InputText v-model="serverSearch" type="search" size="small" :aria-label="localized('搜索服务器连接','Search server connections')" placeholder="搜索名称、地址或用户" />
+          <InputText v-model="serverSearch" type="search" size="small" :aria-label="localized('搜索服务器连接','Search server connections')" :placeholder="localized('搜索名称、地址或用户','Search connections')" />
         </div>
         <div v-if="leftView==='servers'" class="aura-connection-list" aria-label="已保存的服务器连接">
           <div v-for="connection in connections" :key="connection.id" class="aura-connection"
@@ -434,14 +438,13 @@ onBeforeUnmount(()=>{
            @pointercancel="finishPanelResize" @lostpointercapture="finishPanelResize" @keydown="resizeWithKey('left',$event)"></div>
       <div class="aura-panel aura-terminals" :inert="narrow && (connectionsOpen || operationsVisible)">
         <div class="aura-terminal-toolbar">
-          <div ref="tabsDock" class="aura-terminal-tabs"></div>
-          <Button label="分屏" size="small" severity="secondary" text aria-haspopup="dialog"
+          <Button :label="localized('分屏','Split')" size="small" severity="secondary" text aria-haspopup="dialog"
                   :disabled="!state?.otherTerminals?.length" @click="openSplit">
-            <span class="split-control-icon" aria-hidden="true"></span><span>分屏</span>
+            <span class="split-control-icon" aria-hidden="true"></span><span>{{ localized('分屏','Split') }}</span>
           </Button>
-          <Button :label="state?.terminalMaximized?'恢复布局':'最大化'" size="small" severity="secondary" text
+          <Button :label="state?.terminalMaximized?localized('恢复布局','Restore layout'):localized('最大化','Maximize')" size="small" severity="secondary" text
                   :disabled="!state?.canMaximizeTerminal" @click="controls.toggleMaximizeTerminal()" />
-          <Button label="更多" size="small" severity="secondary" text :aria-label="localized('更多终端操作','More terminal actions')" aria-haspopup="dialog"
+          <Button :label="localized('更多','More')" size="small" severity="secondary" text :aria-label="localized('更多终端操作','More terminal actions')" aria-haspopup="dialog"
                   :disabled="!state?.terminalId" @click="layoutMenu.toggle($event)" />
           <Popover :appendTo="overlayTarget" ref="splitMenu" class="split-peer-menu" :aria-label="localized('选择分屏终端','Choose a terminal to split with')">
             <label id="split-peer-label">{{ localized('与当前终端分屏','Split with current terminal') }}</label>
@@ -461,7 +464,12 @@ onBeforeUnmount(()=>{
                     @click="layoutMenu.hide();controls.requestRenameTerminal()" />
           </Popover>
         </div>
-        <div class="aura-terminal-body" ref="terminalDock"></div>
+        <div class="wb-session-layout">
+          <Teleport defer to="#cove-session-rail" :disabled="!sessionsInSidebar">
+            <div ref="tabsDock" class="aura-terminal-tabs"></div>
+          </Teleport>
+          <div class="aura-terminal-body" ref="terminalDock"></div>
+        </div>
       </div>
       <div v-if="!quickDrawer&&operationsVisible" class="aura-panel-divider" role="separator" tabindex="0" aria-orientation="vertical"
            aria-label="调整右侧面板宽度" aria-controls="terminal-sidebar" :aria-valuemin="minimumWidths.right"
@@ -475,7 +483,7 @@ onBeforeUnmount(()=>{
     <Button v-show="!operationsVisible" id="expand-operations" class="aura-edge-toggle aura-edge-right"
             size="small" severity="secondary" outlined aria-label="展开快捷操作" title="展开快捷操作"
             aria-controls="terminal-sidebar" aria-expanded="false" @click="toggleOperations">
-      <span aria-hidden="true">‹</span><span>快捷操作</span>
+      <span aria-hidden="true">‹</span><span>{{ localized('快捷操作','Shortcuts') }}</span>
     </Button>
   </div>
 

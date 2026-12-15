@@ -22,7 +22,7 @@ CONNECTION={'id':'test-login','name':'Synthetic host','user':'fixture','host':'e
 SERVER={'id':'test-server','name':'Synthetic host','host':'example.invalid','port':22,'connections':['test-login']}
 COMMAND={'id':'test-command','name':'Review readiness','connection':'test-login','user':'fixture','script':'[inert fixture]', 'directory':'/sample','params':{},'type':'ssh','revision':1}
 FLOW={'id':'test-flow','name':'Review rollout','connection':'test-login','steps':['test-command'],'stepGroups':['Portal'],'stepWaits':[0],'revision':1}
-ASSETS={'/':UI/'ssh.html','/vendor/workspace.js':UI/'dist/workspace.js','/vendor/workspace.css':UI/'dist/workspace.css',
+ASSETS={'/':UI/'ssh.html','/favicon.png':UI/'favicon.png','/vendor/workspace.js':UI/'dist/workspace.js','/vendor/workspace.css':UI/'dist/workspace.css',
         '/vendor/xterm.js':UI/'node_modules/@xterm/xterm/lib/xterm.js','/vendor/xterm.css':UI/'node_modules/@xterm/xterm/css/xterm.css',
         '/vendor/fit.js':UI/'node_modules/@xterm/addon-fit/lib/addon-fit.js',
         **{f'/{name}':UI/name for name in ('style.css','ssh.css','ssh.js','terminal-ui.js','terminal-layout.js')}}
@@ -71,6 +71,11 @@ def run(t,w):
  l=t.locator
  t.goto(ORIGIN)
  l('#login').wait_for();assert not l('#workbench-navigation').is_visible()
+ icon=t.evaluate('''async()=>{const link=document.querySelector('link[rel="icon"]');
+   const image=new Image();image.src=link.href;await image.decode();
+   return [new URL(link.href).pathname,image.naturalWidth,image.naturalHeight];
+ }''')
+ assert icon==['/favicon.png',32,32],icon
  lang=l('.masthead-tools select')
  lang.select_option('en-US');t.get_by_role('heading',name='Sign in to Workbench').wait_for();screenshot(t,'sign-in')
  assert l('#workspace').evaluate('e=>e.hidden&&e.inert')
