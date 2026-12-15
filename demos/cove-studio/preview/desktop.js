@@ -181,7 +181,7 @@ function focusFullscreenContent(r,mode){
 function finishWindowFullscreen(){
  const previous=focusMode;if(!previous)return;
  const r=frames.get(previous.id),sid=r&&isTerm(r.id)?localSelected(r):previous.sid;focusMode=null;renderFocusMode(null);
- if(!r)return;
+ if(!r||root.hidden)return;
  focusFullscreenContent(r,{...previous,sid});
  const output=previous.sid===sid&&sid&&workspace.panels.get(previous.sid)?.node.querySelector('.sample-log');
  if(output&&Number.isFinite(previous.scroll))output.scrollTop=previous.scroll;
@@ -966,4 +966,11 @@ const transferDiscovery=new MutationObserver(watchTransferLabel);
 transferDiscovery.observe(transferSurface,{childList:true,subtree:true});
 watchTransferLabel();
 window.addEventListener('wb:language',relabel);
+
+window.addEventListener('wb:demo-exit',()=>{
+ menu.hidden=true;menuAnchor=null;hideWindowPicker();
+ for(const r of frames.values())hideGreenMenu(r);
+ if(transit)dragFinish({},false);
+ if(focusMode)leaveWindowFullscreen();
+});
 })();

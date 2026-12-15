@@ -24,6 +24,8 @@ def page(b,w,h):
  t.on('console',lambda m:errors.append(m.text[:100]) if m.type=='error' else None)
  t.route("**/*",route);t.set_default_timeout(2100)
  t.goto("https://workbench.invalid/");t.wait_for_timeout(300)
+ t.locator("#demo-enter").click()
+ t.locator("[data-frame=terminal]").wait_for()
  return t
 if __name__=='__main__':
  with sync_playwright() as p:

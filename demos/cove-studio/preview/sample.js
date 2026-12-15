@@ -176,6 +176,38 @@ const folders={
  '/demo/logs':['history','portal.log','app.log','startup.log','readme.txt','.index'],
  '/demo/logs/history':['archive.log','archive-02.log'],'/demo/portal':['config','assets','portal.jar','.version'],
 };
+function setDemoOpen(open){
+ const entry=$('#login'), shell=$('#workspace'), dock=$('#workbench-navigation');
+ if(open===!shell.hidden)return;
+ document.body.toggleAttribute('data-demo-entry',!open);
+ shell.hidden=shell.inert=dock.hidden=dock.inert=!open;
+ $('#desk-menu').inert=$('#aura-tools').inert=!open;
+ entry.hidden=entry.inert=open;
+ if(!open){
+   logReturn=null;
+   for(const dialog of $$('dialog[open]'))dialog.close();
+   workspace.visible=false;
+   window.dispatchEvent(new Event('wb:demo-exit'));
+   publishWorkspaceState();
+   $('#demo-enter').focus({preventScroll:true});
+ }else{
+   show('terminal');
+   publishWorkspaceState();
+   requestAnimationFrame(()=>{
+     if(!shell.hidden&&(document.activeElement===document.body||entry.contains(document.activeElement))){
+       const p=workspace.active();
+       if(p)workspace.focus(p.meta.id,true);else dock.querySelector('button')?.focus();
+     }
+   });
+ }
+}
+document.addEventListener('keydown',event=>{
+ if(document.body.hasAttribute('data-demo-entry')&&event.target.closest?.('#login,header.topbar')){
+   // Keep local controls and browser navigation usable, but nothing reaches
+   // the workbench's document-level keyboard handlers on the entry screen.
+   if(event.key!=='Tab'&&!event.target.closest('#login-form,select'))event.stopImmediatePropagation();
+ }
+});
 const createdFolders=new Map();
 window.workbenchControls={
  captureArrangement,arrangementOptions,applyArrangement,outputFrame,
@@ -185,9 +217,7 @@ window.workbenchControls={
  setTerminalAppearance(theme,css){colors=theme;terminalCss=css;for(const p of panels.values())applyTheme(p.node)},
  setPanelResizing(){},setSidebarOpen,showSide(s){state.side=s;renderSidebar()},
  setSplitLayout:v=>workspace.setSplitLayout(v),splitWith:(id,edge)=>workspace.splitWith(id,edge),toggleMaximizeTerminal:()=>workspace.toggleMaximize(),
- focusTerminal:id=>workspace.focus(id,true),focusConnection:connection=>{const p=existing(connection);if(!p)return false;workspace.focus(p.meta.id,true);return true;},addConnection:()=>openEditor('connections'),logout:()=>{
-   logReturn=null;$('#workspace').hidden=true;$('#workbench-navigation').hidden=true;$('#login').hidden=false;publishWorkspaceState();
- },connect,togglePinned,
+ focusTerminal:id=>workspace.focus(id,true),focusConnection:connection=>{const p=existing(connection);if(!p)return false;workspace.focus(p.meta.id,true);return true;},addConnection:()=>openEditor('connections'),logout:()=>setDemoOpen(false),connect,togglePinned,
  leaveAutomation:async id=>task(panels.get(id),'exited'),
  async request(path,data){
   if(path.startsWith('monitor'))return {servers:hosts.slice(0,3).map((c,i)=>({...c,connection:c.id,terminal:existing(c.id)?.meta.id,connected:!!existing(c.id),status:existing(c.id)?'online':'idle',
@@ -270,8 +300,7 @@ $('#editor').addEventListener('toggle',()=>{
  if($('#editor').open)$('#save').textContent=state.editor?.collection==='connections'?wt('关闭示例'):wt('暂存示例');
 });
 $('#login-form').onsubmit=e=>{
- e.preventDefault();$('#login').hidden=true;$('#workspace').hidden=false;$('#workbench-navigation').hidden=false;
- show('terminal');publishWorkspaceState();
+ e.preventDefault();setDemoOpen(true);
 };
 addPane('1');addPane('2');task(panels.get('1'),'running');
 panels.get('2').packet.run={id:'r3',connection:'2',phase:'failed',index:2,name:'应用启动核对',steps:records[3].steps};

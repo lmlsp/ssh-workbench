@@ -16201,7 +16201,7 @@ const pc = be(() => {
       var S;
       return (S = o.value) == null ? void 0 : S.loggedIn;
     }, (S) => {
-      S || (ae.value = !1, he.value = !1, W.value = null, te.value = !1, ce.value = null, v.value = !1, E.value = "");
+      S || (n.value?.hide(), ae.value = !1, he.value = !1, W.value = null, te.value = !1, ce.value = null, v.value = !1, E.value = "");
     });
     let Bi = g.connectionsOpen !== !1;
     function bl(S) {
@@ -16386,8 +16386,8 @@ const pc = be(() => {
             (Pe = o.value) != null && Pe.loggedIn ? (w(), ve(p(pe), {
               key: 3,
               class: "wb-icon",
-              "aria-label": p(f)("退出登录"),
-              title: p(f)("退出登录"),
+              "aria-label": p(f)("退出演示"),
+              title: p(f)("退出演示"),
               size: "small",
               severity: "secondary",
               text: "",

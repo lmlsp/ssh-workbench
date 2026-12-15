@@ -3,6 +3,11 @@
    inputs, user labels or terminal output to infer translations. */
 (() => {
   const english = {
+  "体验离线工作台": "Explore the offline workbench",
+  "用示例数据体验多窗口终端、双栏文件和执行日志。": "Try multi-window terminals, side-by-side files, and run history with sample data.",
+  "无需账号或密码，不连接任何真实服务器。": "No account or password required. No connection to real servers.",
+  "进入演示": "Enter demo",
+  "退出演示": "Exit demo",
   "取消置顶": "Unpin",
   "置顶": "Pin",
   "例如 SSH 或 su 密码": "SSH or su password",

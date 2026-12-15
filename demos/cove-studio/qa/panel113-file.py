@@ -1,12 +1,12 @@
 from shots import *
-entry=Path('SSH-Workbench-Cove-Studio-1.13.html').resolve().as_uri()
+entry=Path('SSH-Workbench-Cove-Studio-1.14.html').resolve().as_uri()
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=str(Path(exe).resolve()),args=['--disable-gpu'])
  for width,touch in [(1363,False),(390,True)]:
   t=b.new_page(viewport={'width':width,'height':900},locale='en-US',offline=True,has_touch=touch,is_mobile=touch,reduced_motion='reduce')
   t.on('pageerror',lambda e:errors.append(str(e)))
   t.on('request',lambda r:errors.append(r.url) if r.url!=entry else None)
-  t.goto(entry);t.wait_for_timeout(200)
+  t.goto(entry);t.wait_for_timeout(200);t.locator('#demo-enter').click()
   l=t.locator
   l('.masthead-tools .wb-language select').select_option('en-US')
   t.get_by_role('button',name='Switch to dark').click()

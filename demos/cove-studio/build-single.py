@@ -20,4 +20,4 @@ text=re.sub('<script (defer|type="module") src="[.]/([^"]+)"></script>',js,text)
 assert len(scripts)==8
 text=text.replace("script-src 'self';",'script-src '+' '.join(allow)+';').replace('</body>', '\n'.join(scripts)+'\n</body>')
 text=text.replace('<title>', '<!-- SSH Workbench • offline fixture\n'+Path('LICENSE').read_text()+'\n'+Path('THIRD-PARTY.txt').read_text()+'\n-->\n  <title>')
-Path('SSH-Workbench-Cove-Studio-1.13.html').write_text(text)
+Path('SSH-Workbench-Cove-Studio-1.14.html').write_text(text)
