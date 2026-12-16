@@ -6,6 +6,11 @@ import './workspace.css';
 import './desktop.css';
 import "./cove-shell.css";
 import "./cove-login.css";
+import './cove-restored.css';
+import './secondary-select.css';
+import './pages-restore.css';
+import { installSecondarySelects } from './secondary-select.js';
+import { installCoveMaterials } from './cove-material.js';
 import { installDesktop } from './desktop.js';
 
 function mountWorkspace() {
@@ -13,7 +18,6 @@ function mountWorkspace() {
   if (!controls) return;
   const terminals = document.querySelector('.terminal-stack');
   const tabs = document.querySelector('#terminal-tabs');
-  const operations = document.querySelector('#terminal-sidebar');
   const layout = document.querySelector('.terminal-desk');
   const toolbar = document.querySelector('.terminal-toolbar');
   const title = document.querySelector('#view-terminal .page-heading');
@@ -36,7 +40,7 @@ function mountWorkspace() {
     }
   });
   applyWorkspace();
-  createApp(Workspace, { controls, terminals, tabs, operations }).use(PrimeVue, {
+  createApp(Workspace, { controls, terminals, tabs }).use(PrimeVue, {
     ripple: false,
     theme: { preset: workspacePreset(), options: { darkModeSelector: '.theme-dark' } },
   }).mount('#aura-workspace');
@@ -44,6 +48,8 @@ function mountWorkspace() {
   // Keep the established controllers' DOM anchors, even when the new controls take their place.
   for (const element of [layout, toolbar, title, empty]) element.classList.add('aura-legacy');
   document.documentElement.classList.add('has-aura','wb-desktop');
+  installCoveMaterials();
+  installSecondarySelects(document);
 }
 if (window.workbenchControls) mountWorkspace();
 else window.addEventListener('workbench:controls-ready', mountWorkspace, { once: true });

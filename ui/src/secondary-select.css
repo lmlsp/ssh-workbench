@@ -1,0 +1,68 @@
+/* Progressive enhancement for the three allow-listed, non-sensitive selects. */
+:is(#view-run-log,#editor) .cv-secondary-select {
+  position:relative;display:inline-grid;vertical-align:middle;
+  width:100%;min-width:0;
+}
+:is(#view-run-log,#editor) .cv-secondary-select > .wb-native-select-source {
+  position:absolute!important;inset:0;min-width:0;width:100%;height:100%;
+  opacity:0;pointer-events:none;
+}
+:is(#view-run-log,#editor) .cv-secondary-select > .wb-native-select-trigger {
+  display:flex;align-items:center;min-width:0;width:100%;min-height:34px;
+  padding:4px 8px;gap:8px;border:1px solid var(--cv-line,var(--line));
+  border-radius:10px;background:var(--cv-field,var(--surface));
+  color:var(--cv-ink,var(--ink));font:inherit;text-align:start;box-sizing:border-box;
+  cursor:pointer;
+}
+:is(#view-run-log,#editor) .cv-secondary-select > .wb-native-select-trigger[aria-disabled=true] {
+  opacity:.55;cursor:default;
+}
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-value {
+  flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-caret {
+  width:6px;height:6px;flex:none;border:solid currentColor;border-width:0 1px 1px 0;
+  opacity:.75;transform:rotate(45deg) translateY(-2px);
+}
+:is(#view-run-log,#editor) .cv-secondary-select > .wb-native-select-trigger:focus-visible {
+  outline:2px solid var(--cv-focus,var(--primary));outline-offset:-2px;
+}
+:is(#view-run-log,#editor) .cv-secondary-select .cv-secondary-listbox {
+  box-sizing:border-box;display:grid;padding:4px;border:1px solid var(--cv-line,var(--line));
+  border-radius:13px;background:var(--cv-paper,var(--paper));color:var(--cv-ink,var(--ink));
+  box-shadow:0 10px 24px var(--cv-shadow,#19365037);overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;font:500 13px/1.35 system-ui,sans-serif;
+}
+:is(#view-run-log,#editor) .cv-secondary-select .cv-secondary-listbox[hidden] { display:none!important; }
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option {
+  min-height:33px;min-width:0;display:flex;align-items:center;gap:8px;
+  padding:5px 8px;border-radius:8px;overflow-wrap:anywhere;white-space:normal;cursor:pointer;
+}
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option[aria-disabled=true] { opacity:.55;cursor:default; }
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option[aria-selected=true] {
+  color:var(--cv-accent,var(--primary));background:var(--cv-tint,var(--primary-soft));font-weight:650;
+}
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option[aria-selected=true]::after {
+  content:"";flex:none;margin-inline-start:auto;width:11px;height:11px;background:currentColor;
+  clip-path:polygon(15% 51%,40% 75%,85% 24%,94% 33%,41% 91%,6% 60%);
+}
+:is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option[data-active] {
+  outline:2px solid var(--cv-focus,var(--primary));outline-offset:-2px;
+}
+@media(hover:hover) {
+  :is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option:hover:not([aria-disabled=true]) {
+    box-shadow:inset 0 0 0 1.5px var(--cv-focus,var(--primary));
+  }
+  :is(#view-run-log,#editor) .cv-secondary-select .wb-native-select-option:hover:not([aria-disabled=true],[aria-selected=true]) {
+    background:var(--cv-hover,var(--surface));
+  }
+}
+@media(prefers-reduced-motion:no-preference) {
+  :is(#view-run-log,#editor) .cv-secondary-select .cv-secondary-listbox:popover-open {
+    animation:cove-secondary-open 190ms cubic-bezier(.16,.78,.28,1) both;transform-origin:top center;
+  }
+  :is(#view-run-log,#editor) .cv-secondary-select .cv-secondary-listbox[data-up]:popover-open {
+    transform-origin:bottom center;
+  }
+}
+@keyframes cove-secondary-open { from { opacity:0;scale:.96 .74; } }

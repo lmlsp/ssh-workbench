@@ -170,6 +170,20 @@ def open_terminal(data):
         return {'id': term.id}
 
 
+def require_reviewed_session(data, context):
+    # The legacy API has no review snapshot; existing clients remain valid.
+    # An explicit window review must still match the actual shell while its
+    # terminal lock is held, even if the browser's last packet was stale.
+    if 'reviewedContext' not in data:
+        return
+    expected = data['reviewedContext']
+    if (not isinstance(expected, dict) or set(expected) != {'user', 'directory'}
+            or any(not isinstance(expected[key], str) or not expected[key] for key in ('user', 'directory'))
+            or not context
+            or any(expected[key] != context.get(key) for key in ('user', 'directory'))):
+        raise ValueError('该终端的当前用户或目录已变化，请回到原会话重新预览。')
+
+
 def execute_on_terminal(data):
     with TERM_LOCK:
         term = TERMS.get(data.get('terminal'))
@@ -184,6 +198,8 @@ def execute_on_terminal(data):
         with term.condition:
             if term.closed:
                 raise ValueError('选中的 SSH 终端已断开')
+            if 'reviewedContext' in data:
+                require_reviewed_session(data, term.context)
             if any(term.endpoint[key] != connection[key] for key in ('id', 'host', 'port', 'user')):
                 raise ValueError(f"请选择「{connection['name']}」的终端执行。连接配置已改动时，请重新连接。")
             replacement = (term.ready and term.run and term.run['phase'] == 'paused'

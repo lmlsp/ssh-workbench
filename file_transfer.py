@@ -63,6 +63,7 @@ class FileTransfer:
         self.delivery_error = None
         self.released = threading.Event()
         self.lock = threading.RLock()
+        self.wire_lock = threading.Lock()
         self.inbox = queue.Queue()
 
     def public(self):
@@ -83,9 +84,13 @@ class FileTransfer:
     def send(self, action, data=b''):
         # The comment prefix is harmless even if a connection drops mid-frame.
         frame = b'#' + action + base64.b64encode(data) + b'\n'
-        with self.lock:
-            if self.result or self.released.is_set():
-                raise ValueError((self.result or {}).get('error', '文件操作已结束'))
+        with self.wire_lock:
+            # The SSH client can stop accepting data while a frame is in flight.
+            # Do not prevent the reader from announcing closure, or status polls
+            # from observing it, just because the PTY write has no capacity.
+            with self.lock:
+                if self.result or self.released.is_set():
+                    raise ValueError((self.result or {}).get('error', '文件操作已结束'))
             self.terminal.write(frame)
 
     def frame(self, kind, payload):
@@ -105,11 +110,13 @@ class FileTransfer:
             if self.result is None:
                 self.result = result
                 self.inbox.put(('result', result))
-            if release_worker and not self.released.is_set():
-                try:
-                    self.terminal.write(b'#E\n')
-                except (OSError, ValueError):
-                    pass
+        if release_worker:
+            with self.wire_lock:
+                if not self.released.is_set():
+                    try:
+                        self.terminal.write(b'#E\n')
+                    except (OSError, ValueError):
+                        pass
 
     def terminal_returned(self, error='文件助手已退出，未完成的文件操作已停止'):
         self.finish({'status':'failed', 'error':error})
@@ -175,13 +182,15 @@ class FileTransfer:
 
     def cancel(self):
         with self.lock:
-            if self.result is None and not self.released.is_set():
-                self.cancel_requested = True
-                if self.started:
-                    try:
-                        self.send(b'C')
-                    except (OSError, ValueError):
-                        pass
+            if self.result is not None or self.released.is_set():
+                return
+            self.cancel_requested = True
+            started = self.started
+        if started:
+            try:
+                self.send(b'C')
+            except (OSError, ValueError):
+                pass
 
     def upload(self, source, size):
         if size != self.size:

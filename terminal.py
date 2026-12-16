@@ -9,6 +9,7 @@ from pathlib import Path
 import pwd
 import re
 import secrets
+import select
 import shlex
 import signal
 import struct
@@ -99,6 +100,7 @@ class Terminal:
         self.context = None
         self.ready = False
         self.closed = False
+        self.transport_closed = threading.Event()
         self.busy_since = time.monotonic()
         self.run = None
         self.file_transfer = None
@@ -111,9 +113,13 @@ class Terminal:
         self.waiting_for_input = ''
         self.login_ticket = None
         self.fd, slave = os.openpty()
+        self.fd_lock = threading.Lock()
         shell = 'exec /bin/bash --rcfile <(printf %s "$OW_BOOT" | base64 -d) -i'
         launcher = f'OW_ROUTE= OW_HOP_HOST= OW_BOOT={BOOT} OW_FILE_BOOT={FILE_BOOT} OW_NONCE={self.nonce} exec /bin/bash -c {shlex.quote(shell)}'
         try:
+            # An OpenSSH client can stop draining input before its exit becomes
+            # visible at the PTY. Keep I/O interruptible by the terminal reader.
+            os.set_blocking(self.fd, False)
             self.resize(120, 32)
             cwd = None
             env = {**os.environ, 'TERM':'xterm-256color'}
@@ -152,11 +158,31 @@ class Terminal:
             self.process.send_signal(signal.SIGWINCH)
 
     def write(self, data):
-        if self.closed:
-            raise ValueError('终端连接已关闭')
-        total = 0
-        while total < len(data):
-            total += os.write(self.fd, data[total:])
+        with self.fd_lock:
+            if self.transport_closed.is_set():
+                raise ValueError('终端连接已关闭')
+            # Keep this writer tied to the same PTY even if the reader closes
+            # its descriptor and another terminal reuses that descriptor number.
+            fd = os.dup(self.fd)
+        try:
+            remaining = memoryview(data)
+            poll = select.poll()
+            poll.register(fd, select.POLLOUT)
+            while remaining:
+                if self.transport_closed.is_set():
+                    raise ValueError('终端连接已关闭')
+                try:
+                    written = os.write(fd, remaining)
+                except BlockingIOError:
+                    if any(events & (select.POLLHUP | select.POLLERR | select.POLLNVAL)
+                           for _, events in poll.poll(200)):
+                        raise ValueError('终端连接已关闭')
+                    continue
+                if not written:
+                    raise OSError(errno.EIO, '无法写入终端')
+                remaining = remaining[written:]
+        finally:
+            os.close(fd)
 
     def changed(self):
         self.revision += 1
@@ -286,8 +312,14 @@ class Terminal:
 
     def read(self):
         try:
+            poll = select.poll()
+            poll.register(self.fd, select.POLLIN)
             while True:
-                chunk = os.read(self.fd, 16384)
+                poll.poll()
+                try:
+                    chunk = os.read(self.fd, 16384)
+                except BlockingIOError:
+                    continue
                 if not chunk:
                     break
                 with self.condition:
@@ -297,6 +329,9 @@ class Terminal:
                 with self.condition:
                     self.visible(b'\r\n[Connection error]\r\n')
         finally:
+            # Writers may themselves be holding condition. Signal EOF before
+            # acquiring it so a backpressured writer can always relinquish it.
+            self.transport_closed.set()
             with self.condition:
                 self.closed = True
                 self.jump_path.clear()
@@ -317,10 +352,11 @@ class Terminal:
                     self.changed()
             if self.login_ticket:
                 self.login_ticket.close()
-            try:
-                os.close(self.fd)
-            except OSError:
-                pass
+            with self.fd_lock:
+                try:
+                    os.close(self.fd)
+                except OSError:
+                    pass
             self.process.wait()
             if self.on_close:
                 self.on_close(self)

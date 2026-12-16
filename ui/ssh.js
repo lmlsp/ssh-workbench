@@ -9,6 +9,215 @@ const workspaceListeners = new Set();
 let lastWorkspaceState;
 let confirmTransferClose;
 let requestTerminalRename;
+/* A window may present several sessions, but a review never follows global focus. */
+const sessionToolDrafts=new Map();
+const sessionToolNotices=new Map();
+const sessionToolObservers=new Set();
+let sessionToolQueued=false;
+function sessionToolRefresh(){
+  if(sessionToolQueued||!sessionToolObservers.size)return;
+  sessionToolQueued=true;
+  queueMicrotask(()=>{
+    sessionToolQueued=false;
+    for(const id of sessionToolDrafts.keys())if(!workspace.panels.has(id))sessionToolDrafts.delete(id);
+    for(const id of sessionToolNotices.keys())if(!workspace.panels.has(id))sessionToolNotices.delete(id);
+    for(const listen of sessionToolObservers)listen();
+  });
+}
+function sessionToolText(zh,en){return ux(zh,en);}
+function sessionToolHost(windowId,sessionId,front){
+  if($('#workspace').hidden||!windowId||!sessionId)return null;
+  if(!window.workbenchDesktop?.validateTarget?.(windowId,sessionId,{requireFront:front}))return null;
+  const host=window.workbenchDesktop?.sessionToolsState?.(windowId);
+  return host?.sessionId===sessionId&&host.open&&host.visible!==false?host:null;
+}
+function sessionToolConnection(panel){
+  const packet=panel?.packet;
+  return packet?.endpoint||byId('connections',panel?.connectionId);
+}
+function sessionToolTarget(panel){
+  if(!panel)return null;
+  const location=sessionToolConnection(panel), context=panel.packet?.context;
+  const host=location?.kind==='local'?sessionToolText('本机','Local host'):
+    location?.host?(location.host.includes(':')?'['+location.host+']':location.host)+(location.port?':'+location.port:''):'';
+  const label=panel.displayName===panel.connectionName?panel.displayName:panel.displayName+' · '+panel.connectionName;
+  return {id:panel.meta.id,label,host,user:context?.user||'',directory:context?.directory||'',
+    ordinal:panel.ordinal,verified:Boolean(context?.user&&context?.directory&&!panel.meta.closed)};
+}
+function sessionToolIdentity(panel){
+  const connection=sessionToolConnection(panel), ctx=panel?.packet?.context;
+  if(!connection||!ctx?.user||!ctx?.directory||panel.meta.closed)return null;
+  return JSON.stringify([panel.meta.id,panel.connectionId,connection.id,connection.host,connection.port,
+    connection.user,connection.via,ctx.user,ctx.directory]);
+}
+function sessionToolOperation(tab,id,panel){
+  if(!['commands','flows'].includes(tab)||!id||!panel)return null;
+  const item=byId(tab,id);
+  if(!item||panel.connectionId!==item.connection)return null;
+  const isFlow=tab==='flows', matches=isFlow?(item.steps||[]).map(cid=>byId('commands',cid)):[item];
+  if(!matches.length||matches.some(row=>!row))return null;
+  const steps=matches.map((step,i)=>({name:step.name,user:step.user||'',switchTo:step.switchTo||'',directory:step.directory||'',
+    params:Object.entries(step.params||{}),group:(item.stepGroups||[])[i]||'',wait:(item.stepWaits||[])[i]??0,index:i}));
+  const shape=JSON.stringify([tab,item.id,item.revision,item.name, matches.map(x=>[x.id,x.revision,x.connection]),steps]);
+  return {item,isFlow,steps,shape};
+}
+function sessionToolSafety(draft,front=true){
+  if(!draft?.windowId||!sessionToolHost(draft.windowId,draft.sessionId,front))
+    return sessionToolText('回到打开预览的窗口和会话后再确认。','Return to the window and session where this review was opened.');
+  const panel=workspace.panels.get(draft.sessionId);
+  if(panel!==draft.panel||!draft.identity||sessionToolIdentity(panel)!==draft.identity)
+    return sessionToolText('终端的连接、用户或目录已变化，请返回列表重新预览。','Connection, user, or directory changed. Go back and review again.');
+  const current=sessionToolOperation(draft.tab,draft.operationId,panel);
+  if(!current||current.shape!==draft.shape)
+    return sessionToolText('指令或流程内容已变化，请重新预览。','The command or workflow changed. Review it again.');
+  return '';
+}
+function sessionToolReadiness(draft){
+  const packet=draft?.panel.packet, run=packet?.run, replacement=run?.phase==='paused'&&packet.ready&&run.connection===draft.panel.connectionId?run.id:null;
+  if(draft.sending)return {notice:sessionToolText('正在提交到此会话…','Submitting to this session…')};
+  if(!packet?.ready||packet.fileTransfer||packet.monitoring)
+    return {notice:sessionToolText('等待终端空闲后再确认。','Wait until this terminal is idle before confirming.')};
+  if(activePhases.includes(run?.phase)&&!replacement)
+    return {notice:sessionToolText('此会话已有在运行的流程。','A workflow is already using this session.')};
+  if(activePhases.includes(run?.phase)&&run.id!==draft.runAtReview)
+    return {notice:sessionToolText('当前流程状态已变化，请返回列表重新预览。','The active workflow changed. Review again.')};
+  return {notice:'',replacement};
+}
+function sessionToolFields(operation){
+  const groups=[...new Set(operation.steps.map(step=>step.group).filter(Boolean))];
+  const fields=new Map();
+  for(const step of operation.steps)for(const [name,label] of step.params){
+    const key=JSON.stringify([step.group,name]);
+    if(!fields.has(key))fields.set(key,{key,name,label,group:step.group});
+  }
+  return {groups,fields:[...fields.values()]};
+}
+function sessionToolDraftView(windowId,sessionId){
+  const draft=sessionToolDrafts.get(sessionId);
+  if(!draft||draft.windowId!==windowId)return null;
+  const blocked=sessionToolSafety(draft,false);
+  const readiness=blocked?{notice:blocked}:sessionToolReadiness(draft);
+  const model=draft.spec;
+  const shown=model.steps.filter(step=>!step.group||draft.selection.has(step.group));
+  const fields=draft.fields.filter(row=>!row.group||draft.selection.has(row.group))
+    .map(row=>({...row,value:draft.values.get(row.key)||''}));
+  const instructions=shown[0];
+  const complete=draft.groups.length===0||draft.selection.size>0;
+  return {operationId:draft.operationId, name:model.item.name,isFlow:model.isFlow,
+    target:draft.target, directory:instructions?.directory||'', user:instructions?.user||'',
+    groups:draft.groups.map(name=>({name,selected:draft.selection.has(name)})),
+    fields,steps:shown.map((step,i)=>({...step,params:undefined,
+      wait:draft.waits.get(step.index)??step.wait,editableWait:i<shown.length-1})),
+    sending:draft.sending, error:draft.error, stale:Boolean(blocked), notice:readiness.notice, replacement:readiness.replacement,
+    canSubmit:!readiness.notice&&!draft.sending&&complete&&fields.every(field=>field.value.length>0)};
+}
+function sessionToolsView(windowId,sessionId,tab,query){
+  const host=sessionToolHost(windowId,sessionId,false);
+  const panel=host?workspace.panels.get(sessionId):null;
+  const target=sessionToolTarget(panel), docked=Boolean(host?.pinned&&!host?.compact);
+  const canReview=Boolean(panel&&sessionToolIdentity(panel));
+  const term=String(query||'').trim().toLocaleLowerCase();
+  let items=[];
+  if(tab==='history'){
+    items=(panel?.packet?.history||[]).filter(entry=>
+      !term||[entry.script,entry.user,entry.directory].filter(Boolean).join(' ').toLocaleLowerCase().includes(term))
+      .map((entry,index)=>({id:entry.id||'history-'+index,name:entry.script?.split('\n')[0]||sessionToolText('终端输入','Terminal input'),
+        text:entry.script||'',detail:[entry.user,entry.directory,Number.isInteger(entry.exitCode)?
+          sessionToolText('返回码 ','Exit code ')+entry.exitCode:''].filter(Boolean).join(' · '),canReview:false}));
+  }else if(panel&&['commands','flows'].includes(tab)){
+    items=filterItems(tab,state.model[tab].filter(item=>item.connection===panel.connectionId),query)
+      .map(item=>{
+        const op=sessionToolOperation(tab,item.id,panel);
+        return {id:item.id,name:item.name,pinned:isPinned(tab,item.id),canReview:Boolean(canReview&&op),
+          reason:canReview?(op?'':sessionToolText('流程的步骤已变化。','The workflow steps have changed.')):
+            sessionToolText('请在此会话确认身份后再操作。','Confirm the identity in this session before continuing.'),
+          detail:[tab==='flows'&&op?sessionToolText(op.steps.length+' 步',op.steps.length+(op.steps.length===1?' step':' steps')):
+            item.user||'',Number.isSafeInteger(item.acceptedCount)?sessionToolText('累计 '+item.acceptedCount+' 次',
+            item.acceptedCount+' accepted'):''].filter(Boolean).join(' · ')};
+      });
+  }
+  const draft=sessionToolDrafts.get(sessionId);
+  const review=sessionToolDraftView(windowId,sessionId);
+  return {target,items,review,docked,resumable:draft&&!review&&!draft.sending?{id:draft.operationId,tab:draft.tab,name:draft.spec.item.name}:null,
+    notice:sessionToolNotices.get(sessionId)||(!target?sessionToolText('先选中这个窗口中的会话。','Select a session in this window first.'):
+      !target.verified?sessionToolText('等待终端确认当前用户和目录。','Waiting for this terminal to confirm its user and directory.'):'')};
+}
+function startSessionToolReview(windowId,sessionId,tab,id){
+  if(!sessionToolHost(windowId,sessionId,true))return false;
+  const panel=workspace.panels.get(sessionId);
+  const spec=sessionToolOperation(tab,id,panel), identity=sessionToolIdentity(panel);
+  if(!spec||!identity)return false;
+  const old=sessionToolDrafts.get(sessionId);
+  if(old?.sending)return false;
+  const {groups,fields}=sessionToolFields(spec);
+  const reuse=old?.panel===panel&&old.shape===spec.shape&&old.tab===tab&&old.operationId===id;
+  sessionToolDrafts.set(sessionId,{windowId,sessionId,tab,operationId:id,panel,identity,shape:spec.shape,spec,
+    target:sessionToolTarget(panel),groups,fields,values:reuse?old.values:new Map(),
+    selection:reuse?old.selection:new Set(),waits:reuse?old.waits:new Map(),
+    runAtReview:panel.packet?.run?.id||null,sending:false,error:''});
+  sessionToolNotices.delete(sessionId);
+  sessionToolRefresh();return true;
+}
+function releaseSessionToolReview(windowId,sessionId){
+  const draft=sessionToolDrafts.get(sessionId);
+  if(draft?.windowId===windowId){draft.windowId=null;sessionToolRefresh();}
+}
+function updateSessionToolReview(windowId,sessionId,input){
+  const draft=sessionToolDrafts.get(sessionId);
+  if(!draft||draft.windowId!==windowId||draft.sending||sessionToolSafety(draft))return;
+  if(input.field&&draft.fields.some(row=>row.key===input.field))draft.values.set(input.field,String(input.value).slice(0,4000));
+  if(input.group&&draft.groups.includes(input.group)){
+    if(input.value)draft.selection.add(input.group);else draft.selection.delete(input.group);
+  }
+  if(Number.isInteger(input.step)&&draft.spec.steps[input.step]){
+    const wait=Number(input.value);
+    if(Number.isInteger(wait)&&wait>=0&&wait<=86400)draft.waits.set(input.step,wait);
+  }
+  draft.error='';sessionToolRefresh();
+}
+async function submitSessionToolReview(windowId,sessionId){
+  const draft=sessionToolDrafts.get(sessionId);
+  if(!draft||draft.windowId!==windowId||draft.sending)return false;
+  const blocked=sessionToolSafety(draft);
+  if(blocked){draft.error=blocked;sessionToolRefresh();return false;}
+  const ready=sessionToolReadiness(draft),model=sessionToolDraftView(windowId,sessionId);
+  if(!model?.canSubmit){draft.error=ready.notice||sessionToolText('先填写参数并选择分组。','Complete the parameters and choose groups first.');sessionToolRefresh();return false;}
+  const params=Object.create(null),groupParams=Object.create(null);
+  for(const field of model.fields){
+    if(!field.group)params[field.name]=field.value;
+    else (groupParams[field.group]||=Object.create(null))[field.name]=field.value;
+  }
+  const shown=new Set(model.steps.slice(0,-1).map(step=>step.index));
+  const payload={terminal:draft.sessionId,kind:draft.spec.isFlow?'flow':'command',id:draft.operationId,
+    revision:draft.spec.item.revision,params,groups:[...draft.selection],groupParams,
+    reviewedContext:{user:draft.target.user,directory:draft.target.directory},
+    stepWaits:draft.spec.steps.map(step=>shown.has(step.index)?draft.waits.get(step.index)??step.wait:step.wait),
+    replaceRun:ready.replacement||undefined};
+  // Capture the explicit target once. An asynchronous receipt must not pull focus
+  // to this window or silently apply the action to the workspace's active session.
+  draft.sending=true;draft.error='';sessionToolRefresh();
+  try{
+    await requestRecordedRun(payload);
+    if(sessionToolDrafts.get(sessionId)===draft)sessionToolDrafts.delete(sessionId);
+    if(!$('#workspace').hidden&&workspace.panels.get(sessionId)===draft.panel)
+      sessionToolNotices.set(sessionId,sessionToolText('已提交到原会话，可在那里查看进度。','Submitted to the original session. Check progress there.'));
+    sessionToolRefresh();
+    return true;
+  }catch(error){
+    if(sessionToolDrafts.get(sessionId)===draft){
+      draft.sending=false;draft.error=error.message||sessionToolText('未能提交。','Could not submit this review.');
+      sessionToolRefresh();
+    }
+    return false;
+  }
+}
+function pinFromSessionTools(windowId,sessionId,tab,id){
+  if(!sessionToolHost(windowId,sessionId,true)||!sessionToolOperation(tab,id,workspace.panels.get(sessionId)))return;
+  togglePinned(tab,id);
+  sessionToolRefresh();
+}
+
+
 const pinnedStorage='ssh-workbench.pinned.v1';
 let pinnedItems=[];
 try{
@@ -42,8 +251,8 @@ function pinButton(collection,item){
   return control;
 }
 const passwordControls={
-  commands:{input:'#edit-secret',toggle:'#toggle-secret',clear:'#clear-secret',endpoint:'password',hint:'例如 SSH 或 su 密码'},
-  connections:{input:'#edit-ssh-password',toggle:'#toggle-ssh-password',clear:'#clear-ssh-password',endpoint:'connection-password',hint:'使用 SSH 密钥时可留空'},
+  commands:{input:'#edit-secret',toggle:'#toggle-secret',clear:'#clear-secret',endpoint:'password',hint:['例如 SSH 或 su 密码','For example: SSH or su password']},
+  connections:{input:'#edit-ssh-password',toggle:'#toggle-ssh-password',clear:'#clear-ssh-password',endpoint:'connection-password',hint:['使用 SSH 密钥时可留空','Leave blank when using an SSH key']},
 };
 
 async function api(path,data,signal) {
@@ -89,19 +298,35 @@ function currentServer() {
   return byId('servers',connection?.server)||(connection?.kind==='nested'?connection:undefined);
 }
 
+function activatePrimaryWindow() {
+  if($('#workspace').hidden)return null;
+  window.workbenchDesktop?.activatePrimaryWindow?.();
+  const id=workspace.primaryId();
+  if(id&&id!==workspace.selected)workspace.focus(id,false,true);
+  return id||null;
+}
+
 function workspaceState() {
   const terminal=workspace.active(), context=terminal?.packet?.context;
   const run=terminal?.packet?.run;
   const loggedIn=!$('#workspace').hidden;
+  const primaryTerminalId=workspace.primaryId(),layout=workspace.splitLayout;
+  const primaryGroup=layout.groupFor(primaryTerminalId);
+  const splitPaused=Boolean(primaryGroup&&!layout.fits(primaryGroup));
   return {
     loggedIn, pinnedItems, connections:state.model.connections, connection:terminal?.connectionId, server:currentServer()?.id, side:state.side,
     workspace:loggedIn&&(window.workbenchDesktop?.terminalVisible()??state.view==='terminal'),
     sidebarOpen:$('#terminal-sidebar').dataset.open==='true',
     terminalCount:workspace.panels.size,
     openCount:[...workspace.panels.values()].filter(panel=>!panel.meta.closed).length,
-    splitLayout:workspace.splitLayout.preset,
-    terminalMaximized:workspace.maximized===terminal?.meta.id,
-    canMaximizeTerminal:workspace.canMaximize(),
+    primaryTerminalId,
+    splitLayout:layout.modeFor(primaryTerminalId),
+    hasCustomSplit:Boolean(layout.customTarget(primaryTerminalId)),
+    splitPaused,
+    canSplitRight:loggedIn&&workspace.canSplit('right'),
+    canSplitBelow:loggedIn&&workspace.canSplit('bottom'),
+    terminalMaximized:Boolean(primaryTerminalId&&workspace.maximized===primaryTerminalId&&!splitPaused),
+    canMaximizeTerminal:!splitPaused&&workspace.canMaximize(primaryTerminalId),
     terminalName:terminal?.connectionName, terminalLabel:terminal?.displayName, user:context?.user, directory:context?.directory,
     terminalId:terminal?.meta.id, terminalOrdinal:terminal?.ordinal, fileTransfer:terminal?.packet?.fileTransfer,
     monitoring:Boolean(terminal?.packet?.monitoring),
@@ -109,8 +334,11 @@ function workspaceState() {
     terminalReady:Boolean(terminal?.packet?.ready),
     inputNotice:terminal?.packet?.inputNotice||'',
     automation:activePhases.includes(run?.phase)?{id:run.id,name:run.name,phase:run.phase}:null,
-    otherTerminals:[...workspace.panels.values()].filter(panel=>panel!==terminal&&!panel.meta.closed)
-      .map(panel=>({id:panel.meta.id,label:ux(`终端 ${panel.ordinal}`,`Terminal ${panel.ordinal}`)+` · ${panel.displayName} · ${panel.packet?.context?.user||ux('连接中','Connecting')}`})),
+    otherTerminals:workspace.splitPeers(primaryTerminalId).map(panel=>{
+      const savedUser=byId('connections',panel.connectionId)?.user||byId('connections',panel.meta.connection)?.user;
+      const identity=panel.packet?.context?.user||(savedUser?ux('登录 ','Login ')+savedUser:ux('连接中','Connecting'));
+      return {id:panel.meta.id,label:[ux('终端 ','Terminal ')+panel.ordinal,panel.displayName,identity].join(' · ')};
+    }),
     filesReady:Boolean(terminal?.packet?.ready&&!terminal.meta.closed
       &&!activePhases.includes(terminal.packet.run?.phase)&&!terminal.packet.fileTransfer),
     terminalStatus:terminal?(terminal.meta.closed?'已断开':!context?'正在连接':terminal.packet.ready?'就绪':'终端忙碌'):'',
@@ -134,6 +362,7 @@ function sameWorkspaceValue(key, current, previous) {
 }
 
 function publishWorkspaceState() {
+  sessionToolRefresh();
   if(!workspaceListeners.size)return;
   const snapshot=workspaceState();
   if(lastWorkspaceState&&Object.keys(snapshot).every(key=>sameWorkspaceValue(key,snapshot[key],lastWorkspaceState[key])))return;
@@ -165,6 +394,14 @@ function deleteButton(label,kind,id) {
   const node=button(ux(label,label==='删除服务器'?'Delete server':'Delete'),()=>askDelete(kind,id)); node.className='danger-link'; return node;
 }
 
+// A saved SSH login does not prove the identity of the current shell.
+function displayRunTargetIdentity(target){
+  const user=target?.packet?.context?.user;
+  if(user)return user;
+  const login=target&&byId('connections',target.connectionId)?.user;
+  return (login?ux('登录账号：','Login: ')+login+' · ':'')+ux('请先打开终端确认身份','Open terminal to verify identity');
+}
+
 function operationRow(collection,item,manage=false) {
   const connection=byId('connections',item.connection);
   const steps=collection==='flows'? item.steps.map(id=>byId('commands',id)).filter(Boolean):[item];
@@ -181,6 +418,9 @@ function operationRow(collection,item,manage=false) {
   if(!target||target.meta.closed||item.connection!==target.connectionId){
     launch.disabled=true;
     launch.title=ux('先选中对应账号的可用终端','Select the available terminal for this login first');
+  }else if(!target.packet?.context?.user){
+    launch.disabled=true;
+    launch.title=ux('请先打开终端确认身份','Open terminal to verify identity');
   }
   launch.dataset.runLaunch='';
   actions.push(launch);
@@ -222,8 +462,7 @@ function renderSidebar() {
   $('#sidebar-title').textContent=server?.name || active?.connectionName || ux('当前服务器','Current server');
   $('#sidebar-endpoint').textContent=server?endpoint(server):active?ux('已保存的连接已移除','The saved connection was removed'):ux('选择一个 SSH 连接','Choose an SSH connection');
   const target=$('#sidebar-target');
-  const user=active?.packet?.context?.user;
-  message('#sidebar-target',active ? ux(`终端 ${active.ordinal}`,`Terminal ${active.ordinal}`)+(workspace.names.has(active.meta.id)?' · '+active.displayName:'')+(active.meta.closed?ux(' · 已断开',' · Disconnected'):user?' · '+user:'') : '');
+  message('#sidebar-target',active ? ux(`终端 ${active.ordinal}`,`Terminal ${active.ordinal}`)+(workspace.names.has(active.meta.id)?' · '+active.displayName:'')+(active.meta.closed?ux(' · 已断开',' · Disconnected'):' · '+displayRunTargetIdentity(active)) : '');
   target.title=target.textContent;
   $$('[data-side]').forEach(node=>node.setAttribute('aria-pressed',String(node.dataset.side===state.side)));
   publishWorkspaceState();
@@ -253,17 +492,17 @@ function renderSidebar() {
       if(selectedConnection())li.append(button(ux('保存为快捷指令','Save as command'),()=>editInTerminal('commands',{user:entry.user,directory:entry.directory,script:entry.script})));
       return li;
     }));
-    message('#sidebar-empty',history.length?'':'执行过的命令会在终端返回提示符后显示。');
+    message('#sidebar-empty',history.length?'':ux('执行过的命令会在终端返回提示符后显示。','Commands appear here after the terminal prompt returns.'));
     restore();return;
   }
   const allItems=server?byServer(state.side,server.id):[];
   const items=filterItems(state.side,allItems,$('#sidebar-search').value);
   root.replaceChildren(...items.map(item=>operationRow(state.side,item)));
-  message('#sidebar-empty',items.length?'':allItems.length?'没有匹配的项目。':server?(state.side==='flows'?'这台服务器还没有自动化流程。':'这台服务器还没有快捷指令。'):'先选择服务器。');
+  message('#sidebar-empty',items.length?'':allItems.length?ux('没有匹配的项目。','No items match your search.'):server?(state.side==='flows'?ux('这台服务器还没有自动化流程。','No workflows for this server.'):ux('这台服务器还没有快捷指令。','No commands for this server.')):ux('先选择服务器。','Choose a server first.'));
   if(server && !allItems.length) {
     const collection=state.side==='flows'&&byServer('commands',server.id).some(item=>!item.switchTo)?'flows':'commands';
     const item=document.createElement('li');
-    item.append(button(collection==='flows'?'新建自动化流程':'新建快捷指令',()=>editInTerminal(collection)));
+    item.append(button(collection==='flows'?ux('新建自动化流程','New workflow'):ux('新建快捷指令','New command'),()=>editInTerminal(collection)));
     root.append(item);
   }
   restore();
@@ -273,14 +512,14 @@ function renderLibrary() {
   const target=shownTarget({catalog:true});
   message('#library-target',target&&!target.meta.closed?
     ux(`执行目标：终端 ${target.ordinal}`,`Run target: Terminal ${target.ordinal}`)+
-      ' · '+target.connectionName+(target.packet?.context?.user?' · '+target.packet.context.user:''):
+      ' · '+target.connectionName+' · '+displayRunTargetIdentity(target):
     ux('当前没有可用执行目标。仍可浏览和编辑。','No active run target. You can still browse and edit.'));
   const list=$('#library-server');
   const serverId=list.value;
   for(const [collection,target] of [['flows','#flow-list'],['commands','#command-list']]) {
     const items=filterItems(collection,byServer(collection,serverId),$('#library-search').value);
     $(target).replaceChildren(...items.map(item=>operationRow(collection,item,true)));
-    if(!items.length)$(target).append(row($('#library-search').value?'没有匹配的项目。':collection==='flows'?'暂无自动化流程':'暂无快捷指令','',[]));
+    if(!items.length)$(target).append(row($('#library-search').value?ux('没有匹配的项目。','No items match your search.'):collection==='flows'?ux('暂无自动化流程','No workflows yet'):ux('暂无快捷指令','No commands yet'),'',[]));
   }
   $('#new-command').disabled=!serverId;
   $('#new-flow').disabled=!byServer('commands',serverId).some(item=>!item.switchTo);
@@ -307,7 +546,7 @@ function renderLists() {
   $('#attach-form button[type="submit"]').disabled=!options.length;
   select(selector,state.model.servers.map(server=>[server.id,server.name]),selector.value||currentServer()?.id||'');
   const servers=filterItems('servers',state.model.servers,$('#servers-search').value);
-  message('#server-search-empty',!servers.length&&state.model.servers.length?'没有匹配的服务器。':'');
+  message('#server-search-empty',!servers.length&&state.model.servers.length?ux('没有匹配的服务器。','No servers match your search.'):'');
   $('#server-list').replaceChildren(...servers.map(server=>{
     const section=document.createElement('section'); section.className='server-group'; section.dataset.server=server.id;
     const header=document.createElement('header'), title=document.createElement('div'), heading=document.createElement('h2'), address=document.createElement('p');
@@ -318,7 +557,7 @@ function renderLists() {
     const list=document.createElement('ul'); list.className='items';
     for(const id of server.connections){
       const item=byId('connections',id);
-      const detail=[item.name!==server.name?item.name:'',item.passwordSet?'已保存密码':''].filter(Boolean).join(' · ');
+      const detail=[item.name!==server.name?item.name:'',item.passwordSet?ux('已保存密码','Password saved'):''].filter(Boolean).join(' · ');
       const actions=[];
       const connectButton=button(server.kind==='local'?ux('打开终端','Open terminal'):ux('连接','Connect'),()=>connect(item.id));
       connectButton.className='primary';
@@ -377,8 +616,7 @@ async function connect(id) {
   catch(error){message('#notice',error.message);}
 }
 
-async function execute(data) {
-  actionNotice('');
+async function requestRecordedRun(data) {
   const collection=data.kind==='flow'?'flows':'commands';
   const origin=byId(collection,data.id)?.connection;
   const result=await api('run',data);
@@ -388,6 +626,12 @@ async function execute(data) {
   if(origin&&item?.connection===origin&&result?.runId&&Number.isSafeInteger(result.acceptedCount)&&result.acceptedCount>0){
     item.acceptedCount=Math.max(item.acceptedCount||0,result.acceptedCount);
   }
+  return result;
+}
+
+async function execute(data){
+  actionNotice('');
+  const result=await requestRecordedRun(data);
   show('terminal'); setSidebarOpen(false); workspace.focus(result.id,true);
 }
 
@@ -453,7 +697,8 @@ function waitInput(step, label) {
   input.type='number';input.min='0';input.step='1';input.value=step.wait;
   input.setAttribute('aria-label',label);
   input.oninput=()=>{step.wait=input.value===''?0:input.valueAsNumber;};
-  wrap.append(input,'秒');
+  const unit=document.createElement('span');unit.className='step-wait-unit';unit.textContent=ux('秒','sec');
+  wrap.append(input,unit);
   return wrap;
 }
 
@@ -577,6 +822,8 @@ function selectRun(id,{focus=false,restore=false}={}) {
   });
   showRunDetail(runLogState.runs.find(run=>run.id===id));
   if(focus&&id){
+    // Compact detail replaces the list but shares its scroll viewport.
+    if(getComputedStyle(list).display==='none')view.scrollTop=0;
     const title=$('#run-detail-title');
     if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
     if(title&&!panelInView(title))title.scrollIntoView({block:'nearest'});
@@ -602,6 +849,7 @@ $('#run-log-detail').addEventListener('keydown',event=>{
 
 function showRunDetail(run) {
   const panel=$('#run-log-detail');
+  panel.setAttribute('aria-label',ux('执行详情','Run details'));
   if(!run){
     panel.replaceChildren(logElement('p','run-log-detail-empty',ux('选择一条执行记录，查看步骤和状态变化。','Select a run to review its steps and status changes.')));
     return;
@@ -643,8 +891,8 @@ function showRunDetail(run) {
       const line=logElement('div','run-detail-step-line');
       line.append(logElement('span','run-detail-step-number',index+1),logElement('strong','run-detail-step-name',step.name),logBadge(step.status));
       row.append(line);
-      const metadata=[step.group,step.directory,step.exitCode!=null?`返回码 ${step.exitCode}`:'',
-        step.attempts>1?`执行 ${step.attempts} 次`:'',step.waitSeconds?`等待 ${step.waitSeconds} 秒`:''].filter(Boolean);
+      const metadata=[step.group,step.directory,step.exitCode!=null?ux('返回码 ' + step.exitCode,'Exit code ' + step.exitCode):'',
+        step.attempts>1?ux('执行 ' + step.attempts + ' 次',step.attempts + ' attempts'):'',step.waitSeconds?ux('等待 ' + step.waitSeconds + ' 秒','Wait ' + step.waitSeconds + ' s'):''].filter(Boolean);
       if(metadata.length)row.append(logElement('p','run-detail-step-meta',metadata.join(' · ')));
       if(Number.isFinite(step.durationMs))row.append(logElement('small','run-detail-step-duration',logDuration(step.durationMs)));
       rows.append(row);
@@ -673,7 +921,7 @@ function renderRunLog() {
     const target=entries[0].target||{};
     const card=logElement('article','run-server-card');
     const heading=logElement('header','run-server-card-head'),identity=logElement('div','run-server-identity');
-    identity.append(logElement('strong','run-server-name',target.name||target.host||'未知服务器'),
+    identity.append(logElement('strong','run-server-name',target.name||target.host||ux('未知服务器','Unknown server')),
       logElement('span','run-server-address',logAddress(target)));
     heading.append(identity,logElement('span','run-server-count',ux(`已加载 ${entries.length} 条`,`${entries.length} loaded`)));
     const list=logElement('div','run-server-runs');
@@ -691,9 +939,10 @@ function renderRunLog() {
     card.append(heading,logElement('p','run-server-latest',ux(`最近执行 ${logTime(entries[0].startedAt)}`,`Latest run ${logTime(entries[0].startedAt)}`)),list);
     cards.append(card);
   }
-  $('#run-log-count').textContent=ux(`已加载记录涉及 ${groups.size} 台服务器`,`Loaded records from ${groups.size} server(s)`);
+  $('#run-log-count').textContent=ux(`已加载记录涉及 ${groups.size} 台服务器`,("Loaded records from "+groups.size+" server"+(groups.size===1?"":"s")));
   $('#run-log-loaded').textContent=ux(`已加载 ${runs.length} 条`,`${runs.length} loaded`);
-  $('#run-log-empty').hidden=Boolean(runs.length);
+  const empty=$('#run-log-empty');empty.hidden=Boolean(runs.length);
+  empty.textContent=ux('当前筛选条件下没有执行记录。','No runs match the current filters.');
   $('#more-run-log').hidden=!before;
   selectRun(runs.some(run=>run.id===selectedId)?selectedId:null);
 }
@@ -784,26 +1033,63 @@ function showContext() {
   $('#add-step').disabled=!choices.length;
 }
 
+
 function drawSteps() {
   showContext();
   $('#apply-edit-wait').disabled=!state.editor.steps.length;
   $('#step-list').replaceChildren(...state.editor.steps.map((entry,index)=>{
-    const step=byId('commands',entry.id),li=document.createElement('li'); li.textContent=step?.name || '未知指令';
-    li.className='flow-step';
+    const li=document.createElement('li');li.className='flow-step';
     const handle=document.createElement('button');handle.type='button';handle.className='step-grip';
-    handle.title='拖动或用上下方向键排序';handle.setAttribute('aria-label',`调整第 ${index+1} 步：${li.textContent}`);
+    handle.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown');
     const number=document.createElement('span'),name=document.createElement('span');
-    number.textContent=String(index+1);number.className='step-order';name.textContent=li.textContent;name.className='step-name';
+    number.textContent=String(index+1);number.className='step-order';name.className='step-name';
     const group=document.createElement('input');
-    group.className='step-group';group.value=entry.group;group.maxLength=32;group.placeholder='公共步骤';
-    group.setAttribute('list','flow-groups');group.setAttribute('aria-label',`第 ${index+1} 步分组`);
+    group.className='step-group';group.value=entry.group;group.maxLength=32;
+    group.setAttribute('list','flow-groups');
     group.oninput=()=>{entry.group=group.value.trim();};
     group.onchange=()=>{group.value=entry.group;drawGroupOptions();};
     bindStepDrag(handle,li,index);
-    li.replaceChildren(handle,number,name,group,waitInput(entry,`第 ${index+1} 步执行后等待（秒）`),
-      button('移除',()=>{state.editor.steps.splice(index,1);drawSteps();}));return li;
+    const remove=button('',()=>{
+      state.editor.steps.splice(index,1);
+      drawSteps();
+      focusDraftStep(Math.min(index,state.editor.steps.length-1));
+    });
+    remove.type='button';remove.className='step-remove';
+    li.replaceChildren(handle,number,name,group,waitInput(entry,''),remove);
+    return li;
   }));
+  labelDraftSteps();
   drawGroupOptions();
+}
+
+// A language change must not replace focus, authored input, drag capture,
+// selection or scroll position. Relabel only the existing controls.
+function labelDraftSteps() {
+  if(state.editor?.collection!=='flows')return;
+  const label=$('#flow-fields label[for=step-choice]');
+  let count=$('#flow-fields .step-count');
+  if(!count){
+    const heading=document.createElement('div');heading.className='step-choice-heading';
+    count=document.createElement('span');count.className='step-count';count.setAttribute('role','status');
+    label.before(heading);heading.append(label,count);
+  }
+  const n=state.editor.steps.length;
+  count.textContent=ux('已添加 '+n+' 步',n+' step'+(n===1?'':'s'));
+  Array.from($('#step-list').children).forEach((row,index)=>{
+    const i=index+1,entry=state.editor.steps[index];
+    const name=byId('commands',entry.id)?.name||ux('未知指令','Unknown command');
+    $('.step-name',row).textContent=name;
+    const handle=$('.step-grip',row),group=$('.step-group',row),remove=$('.step-remove',row);
+    handle.title=ux('拖动或用上下方向键排序','Drag or use the Up and Down arrows to reorder');
+    handle.setAttribute('aria-label',ux('调整第 '+i+' 步：'+name,'Reorder step '+i+': '+name));
+    group.placeholder=ux('公共步骤','Shared');
+    group.setAttribute('aria-label',ux('第 '+i+' 步分组','Group for step '+i));
+    $('.step-wait input',row).setAttribute('aria-label',ux('第 '+i+' 步执行后等待（秒）','Wait after step '+i+' (seconds)'));
+    const unit=$('.step-wait-unit',row);
+    if(unit)unit.textContent=ux('秒','sec');
+    remove.textContent=ux('移除','Remove');
+    remove.setAttribute('aria-label',ux('移除第 '+i+' 步：'+name,'Remove step '+i+': '+name));
+  });
 }
 
 function drawGroupOptions() {
@@ -811,52 +1097,59 @@ function drawGroupOptions() {
   $('#flow-groups').replaceChildren(...Array.from(groups,name=>new Option(name,name)));
 }
 
+function focusDraftStep(index) {
+  const list=$('#step-list'),pane=$('#editor .wb-dialog-scroll');
+  const row=list.children[index],control=row?.querySelector('.step-grip')||$('#add-step');
+  control.focus({preventScroll:true});
+  const rect=(row||control).getBoundingClientRect(),bounds=pane.getBoundingClientRect();
+  if(rect.top<bounds.top+6)pane.scrollTop+=rect.top-bounds.top-6;
+  else if(rect.bottom>bounds.bottom-6)pane.scrollTop+=rect.bottom-bounds.bottom+6;
+}
+
 function moveStep(from,to) {
   const steps=state.editor?.steps;
-  if(!steps || to===from || to<0 || to>=steps.length)return;
+  if(!steps||to===from||to<0||to>=steps.length)return;
   steps.splice(to,0,steps.splice(from,1)[0]);
-  drawSteps();
-  $$('#step-list .step-grip')[to]?.focus();
+  drawSteps();focusDraftStep(to);
 }
 
 function bindStepDrag(handle,row,index) {
   let drag;
-  const list=$('#step-list'), editor=$('#editor');
+  const list=$('#step-list'),editor=$('#editor'),pane=$('#editor .wb-dialog-scroll');
   handle.onkeydown=event=>{
+    if(drag&&event.key==='Escape'){
+      event.preventDefault();event.stopPropagation();stop({pointerId:drag.id});return;
+    }
+    if(drag)return;
     const offset=event.key==='ArrowUp'?-1:event.key==='ArrowDown'?1:0;
-    if(offset){event.preventDefault();moveStep(index,index+offset);}
+    if(offset){event.preventDefault();event.stopPropagation();moveStep(index,index+offset);}
   };
-
-  function updateMarker() {
-    const bounds=list.getBoundingClientRect();
-    const rows=[...list.children];
+  function updateMarker(){
+    const bounds=list.getBoundingClientRect(),rows=Array.from(list.children);
     let gap=null;
-    if(drag.x>=bounds.left-18 && drag.x<=bounds.right+18) {
-      const index=rows.findIndex(node=>{const box=node.getBoundingClientRect();return drag.y<box.top+box.height/2;});
-      gap=index<0?rows.length:index;
+    if(drag.x>=bounds.left-18&&drag.x<=bounds.right+18){
+      const i=rows.findIndex(node=>{const r=node.getBoundingClientRect();return drag.y<r.top+r.height/2;});
+      gap=i<0?rows.length:i;
     }
     if(drag.gap===gap)return;
     drag.marker?.classList.remove('drop-before','drop-after');
-    drag.gap=gap;
-    drag.marker=gap===null?null:rows[Math.min(gap,rows.length-1)];
+    drag.gap=gap;drag.marker=gap===null?null:rows[Math.min(gap,rows.length-1)];
     drag.marker?.classList.add(gap===rows.length?'drop-after':'drop-before');
   }
-
-  function scrollWhileDragging() {
+  function scrollWhileDragging(){
     if(!drag)return;
-    const bounds=editor.getBoundingClientRect();
-    const top=bounds.top+44-drag.y, bottom=drag.y-bounds.bottom+44;
+    if(!editor.open||!row.isConnected){stop({pointerId:drag.id});return;}
+    const bounds=pane.getBoundingClientRect(),top=bounds.top+36-drag.y,bottom=drag.y-bounds.bottom+36;
     const speed=top>0?-Math.min(14,top/3):bottom>0?Math.min(14,bottom/3):0;
-    if(speed) {
-      const previous=editor.scrollTop;editor.scrollTop+=speed;
-      if(editor.scrollTop!==previous)updateMarker();
+    if(speed){
+      const old=pane.scrollTop;pane.scrollTop+=speed;
+      if(pane.scrollTop!==old)updateMarker();
     }
     drag.frame=requestAnimationFrame(scrollWhileDragging);
   }
-
   handle.onpointerdown=event=>{
-    if(event.button!==0 || !event.isPrimary)return;
-    event.preventDefault();handle.setPointerCapture(event.pointerId);
+    if(event.button!==0||!event.isPrimary)return;
+    event.preventDefault();handle.focus({preventScroll:true});handle.setPointerCapture(event.pointerId);
     drag={id:event.pointerId,x:event.clientX,y:event.clientY,gap:null,marker:null};
     row.classList.add('step-dragging');updateMarker();scrollWhileDragging();
   };
@@ -864,22 +1157,55 @@ function bindStepDrag(handle,row,index) {
     if(drag?.id!==event.pointerId)return;
     drag.x=event.clientX;drag.y=event.clientY;updateMarker();
   };
-  function stop(event,drop=false) {
+  function stop(event,drop=false){
     if(drag?.id!==event.pointerId)return;
     const {gap,marker,frame}=drag;drag=null;
     cancelAnimationFrame(frame);marker?.classList.remove('drop-before','drop-after');row.classList.remove('step-dragging');
-    if(drop && gap!==null)moveStep(index,gap-(gap>index?1:0));
+    if(handle.hasPointerCapture(event.pointerId))handle.releasePointerCapture(event.pointerId);
+    if(drop&&gap!==null&&editor.open&&row.isConnected)moveStep(index,gap-(gap>index?1:0));
   }
-  handle.onpointerup=event=>stop(event,true);
+  handle.onpointerup=event=>{
+    if(drag?.id!==event.pointerId)return;
+    drag.x=event.clientX;drag.y=event.clientY;updateMarker();stop(event,true);
+  };
   handle.onpointercancel=event=>stop(event);
   handle.onlostpointercapture=event=>stop(event);
+}
+
+function labelEditorChrome(){
+  const e=state.editor;
+  if(!e)return;
+  const label=e.collection==='connections'?(e.id?ux('编辑 SSH 连接','Edit SSH connection'):ux('新建 SSH 连接','New SSH connection'))
+      :e.collection==='commands'?(e.id?ux('编辑快捷指令','Edit command'):ux('新建快捷指令','New command'))
+      :(e.id?ux('编辑自动化流程','Edit workflow'):ux('新建自动化流程','New workflow'));
+  $('#editor-title').textContent=label;
+  const connectionLabel=$('#context-fields label');
+  const name=Array.from(connectionLabel.childNodes).find(node=>node.nodeType===3&&node.textContent.trim());
+  if(name)name.textContent=ux('SSH 连接','SSH connection');
+  $('#edit-followup-mode option[value=auto]').textContent=ux('自动输入','Enter automatically');
+  $('#edit-followup-mode option[value=manual]').textContent=ux('提示我手动输入','Ask me to enter it');
+  $('#followup-hint').textContent=ux('自动输入的文字可能出现在终端输出里。','Automatic input may appear in terminal output.');
+  $('#flow-fields .field-hint').textContent=ux(
+    '同一个包的步骤填同一分组名。留空的步骤为公共步骤。等待时间在本步成功后生效，最后一步直接完成。',
+    'Use the same group name for steps in one package. Ungrouped steps are shared. Waits apply after a successful step, except for the last step.');
+  const fields=passwordControls[e.collection];
+  if(fields){
+    const input=$(fields.input);
+    if(!e.secretTouched)input.placeholder=e.passwordSet?ux('••••••••  已保存','••••••••  Saved'):ux(...fields.hint);
+    $(fields.toggle).textContent=input.type==='text'?ux('隐藏','Hide'):ux('显示','Show');
+  }
+  for(const label of $$('#parameter-labels label[data-cv-param-name]')){
+    const key=label.dataset.cvParamName;
+    if(label.firstChild?.nodeType===3)label.firstChild.data=ux(key+' 的提示','Prompt for '+key);
+  }
+  labelDraftSteps();
 }
 
 function drawLabels() {
   const matches=[...new Set(Array.from($('#edit-script').value.matchAll(/\{\{([a-zA-Z][a-zA-Z0-9_]{0,31})\}\}/g),match=>match[1]))];
   $('#parameter-labels').replaceChildren(...matches.map(key=>{
     const label=document.createElement('label'),input=document.createElement('input');
-    label.textContent=`${key} 的提示`;input.value=state.editor.params[key]||key;input.maxLength=40;
+    label.dataset.cvParamName=key;label.textContent=ux(key+' 的提示','Prompt for '+key);input.value=state.editor.params[key]||key;input.maxLength=40;
     input.oninput=()=>{state.editor.params[key]=input.value;};label.append(input);return label;
   }));
 }
@@ -891,7 +1217,7 @@ function openEditor(collection,item={}) {
     steps:(item.steps||[]).map((id,index)=>({id,group:item.stepGroups?.[index]||'',wait:item.stepWaits?.[index]??0})),params:{...item.params},
     terminal:item.terminal,nested:item.nested,passwordSet:!!item.passwordSet,secretTouched:false};
   const defaultConnection=state.view==='library'?byId('servers',$('#library-server').value)?.connections[0]:selectedConnection()?.id;
-  $('#editor-title').textContent=(item.id?'编辑':'新建')+(server?' SSH 连接':command?'快捷指令':'自动化流程');
+  $('#editor').dataset.cvEditor=collection;
   const nestedServer=server&&item.kind==='nested';
   $('#server-fields').hidden=!server||nestedServer;$('#ssh-password-fields').hidden=!server||nestedServer;$('#context-fields').hidden=server;$('#command-fields').hidden=!command;$('#flow-fields').hidden=!flow;
   $('#parameter-fields').hidden=true;
@@ -906,10 +1232,13 @@ function openEditor(collection,item={}) {
   $('#edit-followup-mode').value=item.followup?.mode||'auto';updateFollowupFields();
   const fields=passwordControls[collection];
   if(fields) {
-    const input=$(fields.input);input.value='';input.type='password';input.placeholder=item.passwordSet?'••••••••  已保存':fields.hint;
-    $(fields.toggle).textContent='显示';$(fields.clear).hidden=!item.passwordSet;
+    const input=$(fields.input);input.value='';input.type='password';
+    $(fields.clear).hidden=!item.passwordSet;
   }
-  drawSteps();drawLabels();message('#editor-error');$('#editor').showModal();
+  drawSteps();labelEditorChrome();drawLabels();message('#editor-error');
+  const editor=$('#editor'),pane=$('.wb-dialog-scroll',editor);editor.showModal();
+  pane.scrollTop=0;pane.scrollLeft=0;
+  if(matchMedia('(pointer:fine)').matches)$('#edit-name').focus({preventScroll:true});
 }
 
 function readEditor() {
@@ -970,9 +1299,9 @@ $('#editor').addEventListener('close',()=>{Object.values(passwordControls).forEa
 for(const fields of Object.values(passwordControls)){
   const field=$(fields.input),toggle=$(fields.toggle);
   field.oninput=()=>{state.editor.secretTouched=true;};
-  $(fields.clear).onclick=()=>{field.value='';field.placeholder='保存后清除密码';state.editor.secretTouched=true;};
+  $(fields.clear).onclick=()=>{field.value='';field.placeholder=ux('保存后清除密码','Cleared on save');state.editor.secretTouched=true;};
   toggle.onclick=async()=>{
-    if(field.type==='text'){field.type='password';toggle.textContent='显示';return;}
+    if(field.type==='text'){field.type='password';toggle.textContent=ux('显示','Show');return;}
     const editing=state.editor;
     try {
       if(!field.value&&editing.passwordSet&&!editing.secretTouched){
@@ -980,7 +1309,7 @@ for(const fields of Object.values(passwordControls)){
         if(state.editor!==editing || editing.secretTouched)return;
         field.value=password||'';
       }
-      field.type='text';toggle.textContent='隐藏';
+      field.type='text';toggle.textContent=ux('隐藏','Hide');
     }catch(error){message('#editor-error',error.message);}
   };
 }
@@ -1002,9 +1331,52 @@ $('#insert-parameter').onclick=()=>{
   const [start,end]=state.editor.selection;
   $('#edit-script').setRangeText(`{{${key}}}`,start,end,'end');$('#parameter-fields').hidden=true;drawLabels();
 };
+const requiredEditorText='请填写名称及必填信息';
+const editorNameProblem=['#edit-name',requiredEditorText,'Enter a name.'];
+const editorPortProblem=['#edit-port','SSH 主机、端口或用户格式不正确','Enter an SSH port from 1 to 65535.'];
+
+function editorProblem(collection,value){
+  if(!value.name.trim())return editorNameProblem;
+  if(collection==='connections'){
+    // A recorded hop edits only the name; its hidden endpoint fields are not submitted for validation.
+    if($('#server-fields').hidden)return null;
+    if(!value.host.trim())return ['#edit-host',requiredEditorText,'Enter an SSH host or IP address.'];
+    if(!Number.isInteger(value.port)||value.port<1||value.port>65535)return editorPortProblem;
+    if(!value.user.trim())return ['#edit-login-user',requiredEditorText,'Enter an SSH username.'];
+  }else{
+    if(!value.connection)return ['#edit-connection',requiredEditorText,'Select an SSH connection.'];
+    if(collection==='commands'){
+      if(!value.user.trim())return ['#edit-user',requiredEditorText,'Enter the user who will run the command.'];
+      if(!value.directory.trim())return ['#edit-directory',requiredEditorText,'Enter a working directory.'];
+      if(!value.directory.trim().startsWith('/'))return ['#edit-directory','请填写运行用户和绝对工作目录','Enter an absolute working directory starting with /.'];
+      if(!value.script.trim())return ['#edit-script','请输入要执行的命令，最多 16 KB','Enter a command to run (up to 16 KB).'];
+    }else if(collection==='flows'&&value.steps.length<2){
+      return [$('#add-step').disabled?'#edit-connection':'#add-step','请按顺序加入 2 至 24 条快捷指令','Add at least two commands in the order they should run.'];
+    }
+  }
+  return null;
+}
+function showEditorProblem([selector,zh,en]){
+  message('#editor-error',ux(zh,en));
+  $(selector).focus({preventScroll:false});
+}
+$('#editor-form').addEventListener('invalid',event=>{
+  const problem=event.target.id==='edit-name'?editorNameProblem:event.target.id==='edit-port'?editorPortProblem:null;
+  if(!problem)return;
+  event.preventDefault();
+  // Report the first invalid control only when several native fields fail together.
+  if(event.currentTarget.querySelector(':invalid')===event.target)showEditorProblem(problem);
+},true);
 $('#editor-form').onsubmit=async event=>{
-  event.preventDefault();const save=$('#save');save.disabled=true;message('#editor-error');
-  try{await api(state.editor.collection,readEditor());await load();$('#editor').close();}
+  event.preventDefault();
+  const save=$('#save');
+  if(save.disabled)return;
+  const {collection}=state.editor,value=readEditor();
+  const problem=editorProblem(collection,value);
+  if(problem){showEditorProblem(problem);return;}
+  save.disabled=true;message('#editor-error');
+  // Preserve backend validation and original messages outside these local, field-specific rules.
+  try{await api(collection,value);await load();$('#editor').close();}
   catch(error){message('#editor-error',error.message);}finally{save.disabled=false;}
 };
 $('#cancel-run').onclick=()=>$('#parameters').close();
@@ -1057,6 +1429,7 @@ $('#delete-form').onsubmit=async event=>{
 };
 
 function showLogin(){
+  sessionToolDrafts.clear();sessionToolNotices.clear();sessionToolRefresh();
   $$('dialog[open]').forEach(dialog=>dialog.close());workspace.visible=false;
   sideViews.clear();sideViewKey=null;pendingSideScroll=null;
   for(const id of ['sidebar-search','library-search','servers-search','run-log-search','run-log-server','run-log-status'])document.getElementById(id).value='';
@@ -1091,11 +1464,16 @@ window.workbenchControls=Object.freeze({
     return ()=>workspaceListeners.delete(listener);
   },
   desktopShow(view){if(['terminal','library','servers','run-log'].includes(view)&&!$('#workspace').hidden)show(view);},
-  desktopSession(){return workspace.selected;},
-  desktopPrimary(){
-    const ids=[...workspace.panels.keys()].filter(id=>window.workbenchDesktop?.owns(id));
-    return ids.includes(workspace.primaryViewId)?workspace.primaryViewId:ids[0];
+  subscribeSessionToolData(listener){
+    sessionToolObservers.add(listener);return ()=>sessionToolObservers.delete(listener);
   },
+  sessionToolsView,
+  startSessionToolReview, releaseSessionToolReview, updateSessionToolReview, submitSessionToolReview,
+  pinFromSessionTools,
+  desktopSession(){return workspace.selected;},
+  desktopPrimary(){return workspace.primaryId();},
+  activatePrimaryWindow,
+  desktopIsFront(id){return window.workbenchDesktop?.isFront?.(id)??workspace.selected===id;},
   desktopHas(id){return workspace.panels.has(id);},
   desktopFocus(id,keyboard){if(id&&!$('#workspace').hidden)workspace.focus(id,keyboard,true);},
   captureSidebar(){rememberSideView();},
@@ -1129,9 +1507,16 @@ window.workbenchControls=Object.freeze({
   setSidebarOpen(open){setSidebarOpen(open);},
   onTransferClose(handler){confirmTransferClose=handler;},
   addConnection(){openEditor('connections');},
-  setSplitLayout(preset){workspace.setSplitLayout(preset);},
-  splitWith(id,edge){workspace.splitWith(id,edge);},
-  toggleMaximizeTerminal(){workspace.toggleMaximize();},
+  setSplitLayout(preset){
+    return Boolean(activatePrimaryWindow()&&workspace.setSplitLayout(preset));
+  },
+  splitWith(id,edge){
+    return Boolean(activatePrimaryWindow()&&workspace.splitWith(id,edge));
+  },
+  toggleMaximizeTerminal(){
+    const id=activatePrimaryWindow();
+    if(id)workspace.toggleMaximize(id);
+  },
   setPanelResizing(active){
     if(active)workspace.beginSplitResize();
     else workspace.endSplitResize();
@@ -1145,11 +1530,11 @@ window.workbenchControls=Object.freeze({
 });
 window.addEventListener('wb:presentation-language',()=>{
   if($('#workspace').hidden)return;
+  if($('#editor').open)labelEditorChrome();
   renderHostCount();workspace.drawTabs();workspace.updateEmptyLabel();publishWorkspaceState();
   for(const panel of workspace.panels.values())panel.renderTitle();
-  if(state.view==='terminal')renderSidebar();
-  if(state.view==='library')renderLibrary();
-  if(state.view==='servers')renderLists();
+  // Other desktop windows can remain open behind the current view.
+  renderLists();
   if(state.view==='run-log'){
     const view=$('#view-run-log'),list=$('.run-log-main',view);
     const pos=[view.scrollTop,list.scrollTop];

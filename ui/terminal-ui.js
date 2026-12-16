@@ -35,7 +35,7 @@ class TerminalPanel {
     this.host = $('.xterm-host', this.node);
     this.mountPoint = $('.xterm-mount', this.host);
     $('.terminal-index', this.node).textContent=String(ordinal);
-    $('.term-name', this.node).textContent = this.connectionName;
+    $('.term-name', this.node).textContent = this.displayName;
     $('.focus-pane', this.node).onclick = () => this.workspace.focus(this.meta.id, true);
     const heading=$('.terminal-heading',this.node);
     this.heading=heading;
@@ -53,7 +53,7 @@ class TerminalPanel {
     $('.maximize-pane',heading).onclick=()=>this.workspace.toggleMaximize(this.meta.id);
     const close = $('.close-pane', this.node);
     close.onclick = () => this.workspace.close(this.meta.id);
-    close.setAttribute('aria-label',ux(`关闭终端 ${ordinal} · ${meta.connectionName}`,`Close terminal ${ordinal} · ${meta.connectionName}`));
+    close.ariaLabel=close.title=ux(`关闭终端 ${ordinal} · ${this.connectionName}`,`Close terminal ${ordinal} · ${this.connectionName}`);
     this.host.addEventListener('focusin', () => this.workspace.focus(this.meta.id));
     $$('[data-action]',this.node).forEach(node=>{
       node.onclick=()=>this.control(node.dataset.action==='pause' && (this.packet?.run?.takeover || this.packet?.run?.beforeStep)
@@ -88,6 +88,9 @@ class TerminalPanel {
     this.fit = new FitAddon.FitAddon();
     this.terminal.loadAddon(this.fit);
     this.terminal.open(this.mountPoint);
+    const input=$('textarea.xterm-helper-textarea',this.mountPoint);
+    if(input)input.setAttribute('aria-label',ux('终端输入','Terminal input'));
+    this.mountPoint.setAttribute('aria-label',ux('SSH 终端','SSH terminal'));
     this.viewport = $('.xterm-viewport', this.mountPoint);
     this.terminal.parser.registerOscHandler(52, () => true);
     this.mountPoint.addEventListener('mousedown',event=>{
@@ -252,10 +255,25 @@ class TerminalPanel {
     const oldHistory = this.packet?.history?.[0]?.id;
     const oldUser = this.packet?.context?.user;
     const oldConnection = this.connectionId;
+    const oldContextDirectory=this.packet?.context?.directory;
+    const oldReady=this.packet?.ready,oldClosed=this.packet?.closed;
+    const oldTransfer=Boolean(this.packet?.fileTransfer),oldMonitoring=Boolean(this.packet?.monitoring);
+    const oldEndpoint=this.packet?.endpoint;
+
     this.packet = packet;
     this.meta.closed = packet.closed;
     const context = packet.context;
     const changedConnection = oldConnection !== this.connectionId;
+    // A docked inspector may belong to a different session from the foreground.
+    // Only relevant packet changes refresh its model, not streaming terminal text.
+    if(changedConnection||oldReady!==packet.ready||oldClosed!==packet.closed||oldUser!==context?.user||
+        oldContextDirectory!==context?.directory||oldRunId!==packet.run?.id||oldPhase!==packet.run?.phase||
+        oldHistory!==packet.history?.[0]?.id||oldTransfer!==Boolean(packet.fileTransfer)||
+        oldMonitoring!==Boolean(packet.monitoring)||oldEndpoint?.host!==packet.endpoint?.host||
+        oldEndpoint?.port!==packet.endpoint?.port||oldEndpoint?.id!==packet.endpoint?.id){
+      sessionToolRefresh();
+    }
+
     this.renderTitle();
     const inputNotice = $('.terminal-input-notice',this.node);
     inputNotice.textContent = packet.inputNotice || '';
@@ -298,6 +316,7 @@ class TerminalPanel {
     const newest = packet.history?.[0];
     if (this.workspace.active() === this) {
       publishWorkspaceState();
+      if(state.view==='library'&&(oldUser!==context?.user||changedConnection||packet.closed))renderLibrary();
       const changedHistory=oldHistory!==newest?.id;
       if (changedHistory && newest?.switchTo && !run) state.side='history';
       if (oldUser!==context?.user || packet.closed || changedConnection || changedHistory && state.side==='history')renderSidebar();
@@ -316,6 +335,7 @@ class TerminalWorkspace {
     this.names = new Map();
     this.refreshSequence = 0;
     this.lastAppliedRefresh = 0;
+    this.directoryReady = false;
     try {
       const saved = JSON.parse(sessionStorage.getItem('terminalLayout'));
       this.selected = saved?.selected || saved?.slots?.[saved.focused] || null;
@@ -335,6 +355,7 @@ class TerminalWorkspace {
     const entries = await api('terminals');
     if(sequence < this.lastAppliedRefresh)return false;
     this.lastAppliedRefresh = sequence;
+    this.directoryReady = true;
     const ids = new Set(entries.map(entry=>entry.id));
     if(discardClosed)for(const entry of entries)if(entry.closed)this.dismissed.add(entry.id);
     for (const [id,panel] of this.panels) if (!ids.has(id)||this.dismissed.has(id)) { panel.dispose(); this.panels.delete(id); }
@@ -381,10 +402,13 @@ class TerminalWorkspace {
       message('#sidebar-notice');
       this.layout();
     }
-    if (withKeyboard) {
+    if(withKeyboard){
       const panel=this.active();
-      if (panel.node.isConnected) panel.node.scrollIntoView({block:'nearest',inline:'nearest'});
-      panel.terminal?.focus();
+      if(panel?.node.isConnected&&!panel.node.closest('[hidden],[inert]')){
+        panel.node.scrollIntoView({block:'nearest',inline:'nearest'});
+        if(panel.meta.closed)panel.tabLabel?.focus({preventScroll:true});
+        else panel.terminal?.focus();
+      }
     }
   }
 
@@ -394,19 +418,49 @@ class TerminalWorkspace {
     this.focus(id,true,true);
   }
 
+  validPrimary(id) {
+    const panel=this.panels.get(id),desktop=window.workbenchDesktop;
+    return Boolean(panel&&!panel.meta.closed&&(!desktop||desktop.owns(id)));
+  }
+
+  primaryIds() {
+    return [...this.panels.keys()].filter(id=>!window.workbenchDesktop||window.workbenchDesktop.owns(id));
+  }
+
+  primaryId() {
+    const ids=this.primaryIds();
+    return ids.includes(this.primaryViewId)?this.primaryViewId:ids[0];
+  }
+
+  splitPeers(neighbor=this.primaryId()) {
+    return [...this.panels.values()].filter(panel=>panel.meta.id!==neighbor&&this.validPrimary(panel.meta.id));
+  }
+
+  canSplit(edge) {
+    const selected=this.primaryId();
+    return this.splitPeers(selected).some(panel=>this.splitLayout.proposal(panel.meta.id,selected,edge));
+  }
+
   canMaximize(id=this.selected) {
-    return Boolean(id&&(this.splitLayout.preset==='floating'||this.splitLayout.groupFor(id)));
+    if(!this.validPrimary(id))return false;
+    const layout=this.splitLayout,group=layout.groupFor(id);
+    return Boolean(layout.preset==='floating'||group&&layout.fits(group));
   }
 
   setSplitLayout(preset) {
-    if(!terminalSplitPresets.includes(preset))return;
+    if(!terminalSplitPresets.includes(preset))return false;
+    const primary=this.primaryId();
+    const target=preset==='custom'?this.splitLayout.customTarget(primary):primary;
+    if(!target)return false;
     this.maximized=null;
     this.splitLayout.setPreset(preset);
-    this.focus(this.selected,true,true);
+    this.focus(target,true,true);
+    return true;
   }
 
   splitWith(id,edge) {
-    if(edge==='right'||edge==='bottom')this.splitLayout.split(id,this.selected,edge);
+    if(edge==='right'||edge==='bottom')return this.splitLayout.split(id,this.primaryId(),edge);
+    return false;
   }
 
   beginSplitResize() {
@@ -476,7 +530,20 @@ class TerminalWorkspace {
         label.draggable=true;
         label.ondblclick=()=>this.requestRename(id);
         label.onkeydown=event=>{
-          if(event.key==='F2'){event.preventDefault();this.requestRename(id);}
+          if(event.key==='F2'){event.preventDefault();this.requestRename(id);return;}
+          if(event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+          const rail=tab.parentElement;
+          if(!rail)return;
+          const vertical=Boolean(rail.closest('#cove-session-rail'));
+          const keys=vertical?['ArrowUp','ArrowDown']:['ArrowLeft','ArrowRight'];
+          if(!keys.includes(event.key)&&event.key!=='Home'&&event.key!=='End')return;
+          const choices=$$('.terminal-tab-label',rail),index=choices.indexOf(label),n=choices.length;
+          const target=choices[event.key==='Home'?0:event.key==='End'?n-1:(index+(event.key===keys[0]?-1:1)+n)%n];
+          if(!target)return;
+          // Move keyboard focus within this host; trigger shell focus only on activation.
+          event.preventDefault();event.stopPropagation();target.focus({preventScroll:true});
+          target.closest('.terminal-tab')?.scrollIntoView({block:'nearest',inline:'nearest'});
+
         };
         label.ondragstart=event=>{window.workbenchDesktop?.startDrag(id);this.splitLayout.startDrag(event,id);};
         label.ondragend=()=>{window.workbenchDesktop?.endDrag();this.splitLayout.endDrag();};
@@ -540,27 +607,39 @@ class TerminalWorkspace {
   layout() {
     const root=$('#terminal-main');
     this.splitLayout.bind(root);
-    this.splitLayout.reconcile([...this.panels.keys()]);
     const desktop=window.workbenchDesktop;
-    this.primaryViewId=desktop?.reconcileWindows?.(this.panels,this.selected)??this.primaryViewId;
+    if(this.directoryReady)this.primaryViewId=desktop?.reconcileWindows?.(this.panels,this.selected)??this.primaryViewId;
     const activePanel=this.active();
-    const primaryIds=[...this.panels.keys()].filter(id=>!desktop||desktop.owns(id));
+    const primaryIds=this.primaryIds();
+    this.splitLayout.reconcile([...this.panels.keys()],primaryIds,this.directoryReady);
     if(primaryIds.includes(this.selected))this.primaryViewId=this.selected;
-    const primaryId=primaryIds.includes(this.primaryViewId)?this.primaryViewId:primaryIds[0];
+    const primaryId=this.primaryId();
     const primary=this.panels.get(primaryId);
-    const rawGroup=this.splitLayout.groupFor(primaryId);
-    const group=desktop&&rawGroup?keepTerminalLeaves(rawGroup,new Set(primaryIds)):rawGroup;
-    const tiled=Boolean(group&&typeof group==='object'&&this.maximized!==primaryId);
-    const floating=this.visible&&!this.maximized&&this.splitLayout.preset==='floating'&&Boolean(primary);
+    const group=this.splitLayout.groupFor(primaryId);
+    this.splitLayout.lastDisplayGroup=group;
+    const fits=!group||this.splitLayout.fits(group);
+    const mainVisible=this.visible&&(desktop?.primaryVisible?.()??true);
+    const tiled=Boolean(group&&fits&&this.maximized!==primaryId);
+    const floating=mainVisible&&!this.maximized&&this.splitLayout.preset==='floating'&&Boolean(primary);
     const hadTerminalFocus=activePanel?.host.contains(document.activeElement);
     let shown=[];
-    if(this.visible&&primary){
+    if(mainVisible&&primary){
       shown=floating?primaryIds.map(id=>this.panels.get(id)):tiled?terminalLeaves(group).map(id=>this.panels.get(id)):[primary];
     }
     this.splitLayout.show(!shown.length?null:tiled?group:primaryId,tiled,floating?shown:null);
     this.drawTabs();
-    const extra=desktop?.project(this.panels,this.selected)||[];
+    // Pass shape only; desktop previews never receive buffer/output text.
+    const extra=desktop?.project(this.panels,this.selected,{tree:group&&this.maximized!==primaryId?group:primaryId,
+      tiled, floating:this.splitLayout.preset==='floating'&&!this.maximized, primaryId})||[];
     shown=[...shown,...extra];
+    const currentTab=activePanel?.tab,rail=currentTab?.parentElement;
+    if(currentTab&&rail&&(this.revealedTab!==currentTab||this.revealedRail!==rail||this.revealedWidth!==rail.clientWidth)){
+      this.revealedTab=currentTab;this.revealedRail=rail;this.revealedWidth=rail.clientWidth;
+      if(rail.clientWidth&&rail.scrollWidth>rail.clientWidth){
+        const a=currentTab.getBoundingClientRect(),b=rail.getBoundingClientRect();
+        rail.scrollLeft+=a.right>b.right?a.right-b.right:a.left<b.left?a.left-b.left:0;
+      }
+    }
     const toggle=$('#toggle-split');
     toggle.disabled=!this.canMaximize();
     toggle.textContent=this.maximized?'恢复布局':'最大化';
@@ -580,7 +659,7 @@ class TerminalWorkspace {
       maximize.title=maximize.ariaLabel=zoomed?'恢复原布局':'最大化此终端';
       panel.mount();
     }
-    if (hadTerminalFocus && activePanel.node.isConnected && !activePanel.host.contains(document.activeElement)) {
+    if(hadTerminalFocus&&activePanel.node.isConnected&&!activePanel.node.closest('[hidden],[inert]')&&!activePanel.host.contains(document.activeElement)){
       activePanel.terminal?.focus();
     }
     this.watch(this.visible?[...this.panels.values()].filter(panel=>panel.terminal):[]);
@@ -589,8 +668,9 @@ class TerminalWorkspace {
   }
 
   persist() {
+    if(!this.directoryReady||$('#workspace').hidden)return;
     const {preset,groups,positions}=this.splitLayout;
-    sessionStorage.setItem('terminalLayout',JSON.stringify({selected:this.selected,maximized:this.maximized,
+    sessionStorage.setItem('terminalLayout',JSON.stringify({version:2,selected:this.selected,maximized:this.maximized,
       preset,groups,positions:Object.fromEntries(positions),
       dismissed:[...this.dismissed],ordinals:Object.fromEntries(this.ordinals),names:Object.fromEntries(this.names)}));
   }

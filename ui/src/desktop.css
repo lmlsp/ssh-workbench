@@ -347,3 +347,30 @@ html.wb-desktop{--masthead-height:49px}
  .wb-file-stage .wb-dual-pane .file-path input{width:100%;min-width:0}
  .wb-file-stage .wb-dual-pane :is(.file-navigation,.file-actions){flex-wrap:wrap}
 }
+
+/* Same in-window session tools host in the main and floating terminal windows. */
+html.wb-desktop .wb-window-tools .wb-session-tools-trigger{
+ min-width:28px;padding-inline:5px;white-space:nowrap;
+}
+html.wb-desktop .wb-session-tools-trigger[aria-expanded=true]{
+ background:var(--cv-hover,var(--surface));border-color:var(--cv-line,var(--line));
+}
+html.wb-desktop .wb-session-tools-host{
+ position:absolute;inset-inline-end:8px;bottom:8px;z-index:4;
+ width:min(320px,calc(100% - 16px));max-height:calc(100% - 54px);
+ overflow:auto;overscroll-behavior:contain;background:var(--cv-glass,var(--surface));
+ border-radius:12px;border:1px solid var(--cv-line,var(--line));
+ box-shadow:0 10px 24px var(--cv-shadow,#10253936);
+}
+html.wb-desktop .wb-app-window.wb-session-tools-docked{
+ display:grid;grid-template-columns:minmax(0,1fr) 320px;
+ grid-template-rows:max-content minmax(0,1fr);
+}
+html.wb-desktop .wb-session-tools-docked>.wb-window-title{grid-area:1/1/2/-1}
+html.wb-desktop .wb-session-tools-docked>:is(.view,.wb-extra-body){grid-area:2/1;min-width:0;min-height:0}
+html.wb-desktop .wb-session-tools-docked>.wb-session-tools-host{
+ position:static;grid-area:2/2;max-height:none;width:auto;border-radius:0;box-shadow:none;
+}
+@media(max-width:540px){
+ html.wb-desktop .wb-session-tools-host{inset-inline:4px;bottom:4px;width:auto;max-height:55%;height:55%}
+}

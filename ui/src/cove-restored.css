@@ -1,0 +1,489 @@
+/* Cove restoration. Keep content readable and the original SVG wallpaper intact. */
+html.wb-desktop{
+ --cv-paper:#fff;--cv-base:#f3f6fb;--cv-ink:#172d46;--cv-muted:#52677e;
+ --cv-line:#d6e2ef;--cv-tint:#dcecff;--cv-accent:#145999;--cv-hover:#e6f2fc;--cv-focus:#176bc1;
+ --cv-action:#2066a5;--cv-on-action:#fff;--cv-alert:#a33345;--cv-alert-soft:#f9ecef;
+ --cv-glass:rgba(242,248,255,.88);--cv-glass-rim:rgba(255,255,255,.88);--cv-shadow:#162f5029;
+ --cv-track:#e4edf7;--cv-seg-fill:#d7e8f9;--cv-seg-line:#9ebfe0;--cv-seg-ink:#123f6b;
+ --cv-dock:rgba(231,244,254,.65);--cv-curve:cubic-bezier(.2,.76,.27,1);--cv-speed:155ms;
+ color-scheme:light;
+}
+html.wb-desktop[data-workspace-theme=neutral]{
+ --cv-base:#f5f6f8;--cv-ink:#263549;--cv-muted:#57697b;--cv-line:#dce2e8;
+ --cv-glass:rgba(246,249,252,.89);--cv-tint:#e2edf7;--cv-track:#e7edf4;--cv-seg-fill:#deeaf5;
+}
+html.wb-desktop.theme-dark{
+ --cv-paper:#202c3a;--cv-base:#263444;--cv-ink:#edf5ff;--cv-muted:#bdcde0;
+ --cv-line:#41536c;--cv-tint:#304966;--cv-accent:#acd4ff;--cv-hover:#304760;--cv-focus:#91c6ff;
+ --cv-action:#80b5ed;--cv-on-action:#142e48;--cv-alert:#ffadba;--cv-alert-soft:#4a2b3a;
+ --cv-glass:rgba(38,52,70,.92);--cv-glass-rim:rgba(204,226,255,.17);--cv-shadow:#07101e66;
+ --cv-track:#1d2a3c;--cv-seg-fill:#395472;--cv-seg-line:#58799e;--cv-seg-ink:#f1f8ff;
+ --cv-dock:rgba(28,43,59,.82);color-scheme:dark;
+}
+html.wb-desktop body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif}
+html.wb-desktop :is(.wb-app-window,.wb-file-stage,.aura-tools,.workbench-about,.p-dialog,.p-popover,.editor-dialog,.wb-window-picker){
+ --paper:var(--cv-paper);--ink:var(--cv-ink);--muted:var(--cv-muted);--line:var(--cv-line);
+ --surface:var(--cv-base);--primary:var(--cv-action);--primary-soft:var(--cv-tint);
+ --error:var(--cv-alert);--soft-error:var(--cv-alert-soft);
+ color:var(--cv-ink);
+}
+html.wb-desktop .wb-app-window>.wb-window-title,html.wb-desktop .wb-file-stage>.wb-window-title{
+ background:linear-gradient(160deg,var(--cv-glass-rim),transparent 85%),var(--cv-glass);
+ border-color:var(--cv-line);color:var(--cv-ink);min-height:42px;
+}
+html.wb-desktop .wb-app-window,html.wb-desktop .wb-file-stage{
+ background:linear-gradient(170deg,var(--cv-glass-rim),transparent 70%),var(--cv-base);
+ border-color:color-mix(in srgb,var(--cv-line) 69%,var(--cv-glass-rim));border-radius:17px;
+}
+html.wb-desktop .wb-app-window:not(.is-front){box-shadow:0 15px 35px var(--cv-shadow)}
+html.wb-desktop .topbar .aura-tools{gap:4px}
+html.wb-desktop .topbar .aura-tools>.p-button{min-height:28px;padding:4px 7px}
+html.wb-desktop .wb-window-tools button:not(:disabled){color:var(--cv-accent);font-weight:580;font-size:12px}
+html.wb-desktop .wb-window-tools button[aria-pressed=true]{background:var(--cv-tint);box-shadow:inset 0 0 0 1px var(--cv-seg-line)}
+html.wb-desktop #view-terminal :is(.aura-panel,.aura-splitter,.aura-workspace,.aura-terminal-body,.aura-connection-search,.aura-operations,.aura-pane-title,.wb-session-layout){min-width:0}
+html.wb-desktop #view-terminal .aura-operations{background:var(--cv-paper)}
+html.wb-desktop #view-terminal :is(.aura-connections,.aura-terminals){background:var(--cv-base)}
+html.wb-desktop #view-terminal .aura-connection-search{display:grid;grid-template-columns:minmax(0,1fr) 34px;align-items:center;gap:6px;padding:7px}
+html.wb-desktop #view-terminal .cv-add-connection{width:34px;min-height:34px;padding:0;border-radius:50%;color:var(--cv-accent)}
+html.wb-desktop #view-terminal .cv-add-connection span{font-size:20px;font-weight:400;line-height:1}
+html.wb-desktop #view-terminal .cv-empty-connections{padding:5px 10px;font-size:12px;color:var(--cv-muted)}
+html.wb-desktop #view-terminal .aura-connection-search input{min-width:0;width:100%}
+html.wb-desktop #view-terminal .aura-pane-title .aura-file-tabs{min-width:0;flex:1}
+html.wb-desktop #view-terminal .cove-session-heading{display:flex;justify-content:space-between;color:var(--cv-muted)}
+html.wb-desktop #view-terminal .aura-terminal-toolbar>button{color:var(--cv-accent);font-weight:560}
+html.wb-desktop #view-terminal .aura-terminal-toolbar>button:disabled{color:var(--cv-muted)}
+html.wb-desktop #view-terminal .cv-split-paused{align-self:center;padding-inline:7px;color:var(--cv-muted);white-space:nowrap;font-size:12px}
+html.wb-desktop #view-terminal .cv-split-paused::before{content:"";display:inline-block;width:6px;height:6px;border:1px solid currentColor;border-radius:2px;margin-inline-end:5px;vertical-align:.12em}
+html.wb-desktop #workspace .aura-status{box-shadow:inset 0 1px var(--cv-glass-rim);background:var(--cv-glass);color:var(--cv-muted)}
+html.wb-desktop #workspace .aura-status .cv-current-badge{display:flex;min-width:0}
+html.wb-desktop #workspace .aura-status .cv-current-compact{display:none}
+html.wb-desktop #workspace .aura-dock>.aura-edge-toggle.p-button[aria-expanded=true]{color:var(--cv-seg-ink);background:var(--cv-seg-fill);box-shadow:inset 0 0 0 1px var(--cv-seg-line)}
+html.wb-desktop #workspace .aura-dock>.aura-edge-toggle[aria-expanded=true]>span[aria-hidden=true]{transform:rotate(180deg)}
+html.wb-desktop #workspace .aura-dock>.aura-edge-toggle .cv-side-label{display:none}
+html.wb-desktop #workspace #view-terminal .quick-drawer>.cv-shortcut-shade{position:absolute;z-index:4;inset:0;border-radius:inherit;background:rgb(16 38 65 / .14);touch-action:manipulation}
+html.wb-desktop #workspace #view-terminal .quick-drawer>.aura-operations{
+ border-color:var(--cv-line);border-radius:14px;background:var(--cv-paper);box-shadow:0 8px 25px var(--cv-shadow)
+}
+
+/* Inputs use a contact edge rather than the raised primary-action fill. */
+html.wb-desktop :is(#login,#workspace,.editor-dialog,.p-dialog,.p-popover) :is(
+ input:not([type=radio],[type=checkbox],[type=color],[type=range],[type=hidden],[type=file],.xterm-helper-textarea),
+ select,textarea:not(.xterm-helper-textarea),.p-select){
+ --p-inputtext-background:var(--cv-paper);--p-inputtext-color:var(--cv-ink);
+ --p-inputtext-border-color:var(--cv-line);--p-inputtext-hover-border-color:var(--cv-seg-line);
+ --p-inputtext-focus-border-color:var(--cv-focus);--p-select-background:var(--cv-paper);
+ --p-select-color:var(--cv-ink);--p-select-border-color:var(--cv-line);
+ --p-select-hover-border-color:var(--cv-seg-line);--p-select-focus-border-color:var(--cv-focus);
+ color:var(--cv-ink);background-color:color-mix(in srgb,var(--cv-paper) 89%,var(--cv-base));
+ border-color:var(--cv-line);border-radius:10px;box-shadow:inset 0 1px 1px var(--cv-shadow);
+ transition:border-color var(--cv-speed),box-shadow var(--cv-speed),background-color var(--cv-speed);
+}
+html.wb-desktop :is(#login,#workspace,.editor-dialog,.p-dialog,.p-popover) :is(input,textarea,select,.p-select):hover:not(:disabled,.xterm-helper-textarea,[type=checkbox],[type=radio],[type=color]){border-color:var(--cv-seg-line)}
+html.wb-desktop :is(#login,#workspace,.editor-dialog,.p-dialog,.p-popover) :is(input,textarea,select,.p-select):is(:focus,.p-focus):not(.xterm-helper-textarea,[type=checkbox],[type=radio],[type=color]){
+ border-color:var(--cv-focus);box-shadow:0 0 0 2px color-mix(in srgb,var(--cv-focus) 27%,transparent);outline:none;background-color:var(--cv-paper)
+}
+html.wb-desktop :is(input,textarea)::placeholder{color:var(--cv-muted);opacity:.94}
+html.wb-desktop :is(#login,#workspace,.editor-dialog,.p-dialog,.p-popover) :is(.primary,.p-button:not(.p-button-secondary,.p-button-text,.p-button-danger,.p-button-outlined)){
+ color:var(--cv-on-action);background:linear-gradient(170deg,var(--cv-glass-rim),transparent 36%) 0 0 / 100% 24% no-repeat,var(--cv-action);
+ border:1px solid color-mix(in srgb,var(--cv-action) 83%,var(--cv-ink));
+ box-shadow:inset 0 1px color-mix(in srgb,var(--cv-glass-rim) 62%,transparent),0 2px 5px var(--cv-shadow);border-radius:10px;font-weight:590;
+}
+html.wb-desktop :is(#login,#workspace,.editor-dialog,.p-dialog,.p-popover) :is(.primary,.p-button:not(.p-button-secondary,.p-button-text,.p-button-danger,.p-button-outlined)):hover:not(:disabled){
+ background-color:color-mix(in srgb,var(--cv-action) 88%,var(--cv-ink));
+ border-color:var(--cv-focus);
+}
+html.wb-desktop :is(#workspace,.editor-dialog,.p-dialog,.p-popover) :is(.quiet,.p-button-secondary,.aura-terminal-toolbar button):not(:disabled){
+ color:var(--cv-accent);border-radius:9px;
+}
+html.wb-desktop :is(#workspace,.editor-dialog,.p-dialog,.p-popover) :is(.quiet,.p-button-secondary,.aura-terminal-toolbar button):hover:not(:disabled){
+ background-color:var(--cv-hover);border-color:var(--cv-seg-line)
+}
+html.wb-desktop :is(#login,#workspace,.p-dialog,.p-popover,.editor-dialog) :is(button,select,[role=combobox]):focus-visible{
+ outline:2px solid var(--cv-focus);outline-offset:1px;
+}
+html.wb-desktop :is(#login,#workspace,.p-dialog,.p-popover,.editor-dialog) :is(button,select).cv-optical-hot:not(.wb-light):not(:disabled){
+ background-image:radial-gradient(ellipse 56px 26px at var(--cv-px,50%) var(--cv-py,50%),color-mix(in srgb,var(--cv-glass-rim) 55%,transparent),transparent 94%);
+}
+html.wb-desktop :is(#login,#workspace,.p-dialog,.p-popover,.editor-dialog) button:active:not(:disabled,.wb-light){
+ box-shadow:inset 0 1px 5px var(--cv-shadow);
+}
+html.wb-desktop :is(button,[role=option]).cv-optical-hot{position:relative;isolation:isolate}
+.cv-lens{position:absolute;z-index:-1;pointer-events:none;display:block;max-width:100%;max-height:100%;border-radius:inherit;opacity:.70}
+html.wb-desktop.theme-dark .cv-lens{opacity:.50}
+html.wb-desktop button[aria-pressed=true].cv-optical-hot:not(:disabled){box-shadow:inset 0 0 0 1px var(--cv-seg-line)}
+html.wb-desktop :is(button:disabled,.p-disabled):not(.wb-light){cursor:not-allowed}
+
+/* The carriage is permanent selected state; the pointer highlight above is transient. */
+html.wb-desktop body :is(.p-tablist-tab-list,.wb-dual-mode,.run-detail-tabs,[data-cv-track]){
+ position:relative;isolation:isolate;display:flex;align-items:stretch;gap:2px;padding:3px;
+ background:var(--cv-track);border:0;border-radius:11px;min-width:0;
+}
+html.wb-desktop body :is(.p-tablist-tab-list,.wb-dual-mode,.run-detail-tabs,[data-cv-track])::before{
+ content:"";position:absolute;z-index:-1;top:0;inset-inline-start:0;width:var(--cv-pill-w,0px);height:var(--cv-pill-h,0px);
+ transform:translate(var(--cv-pill-x,0px),var(--cv-pill-y,0px));pointer-events:none;border-radius:8px;
+ background:linear-gradient(150deg,color-mix(in srgb,var(--cv-glass-rim) 47%,transparent),transparent 81%),var(--cv-seg-fill);
+ box-shadow:inset 0 0 0 1px var(--cv-seg-line),0 1px 3px var(--cv-shadow);
+ opacity:0;transition:width 200ms var(--cv-curve),height 180ms var(--cv-curve),transform 215ms var(--cv-curve),opacity 100ms ease;
+}
+html.wb-desktop body [data-cv-active]::before{opacity:1}
+html.wb-desktop body [data-cv-active] .p-tablist-active-bar{display:none}
+html.wb-desktop body :is(.p-tablist-tab-list,.wb-dual-mode,.run-detail-tabs,[data-cv-track])>button{
+ flex:1;min-width:0;min-height:29px;display:inline-flex;align-items:center;justify-content:center;
+ padding:4px 7px;color:var(--cv-muted);background-color:transparent;border:0;border-radius:8px;
+ font-size:12px;line-height:1.35;font-weight:550;white-space:nowrap;
+ transition:color var(--cv-speed),background-color var(--cv-speed);
+}
+html.wb-desktop body :is(.p-tablist-tab-list,.wb-dual-mode,.run-detail-tabs,[data-cv-track])>button:is([aria-pressed=true],[aria-selected=true]){
+ color:var(--cv-seg-ink);font-weight:650;background-color:var(--cv-seg-fill);box-shadow:inset 0 0 0 1px var(--cv-seg-line);
+}
+html.wb-desktop body [data-cv-active]>button:is([aria-pressed=true],[aria-selected=true]){
+ background-color:transparent;box-shadow:none;
+}
+html.wb-desktop body :is(.p-tablist-tab-list,.wb-dual-mode,.run-detail-tabs,[data-cv-track])>button:hover:not(:disabled){
+ color:var(--cv-seg-ink);background-color:color-mix(in srgb,var(--cv-accent) 10%,transparent);
+}
+html.wb-desktop body [data-cv-active]>button:is([aria-selected=true],[aria-pressed=true]):hover{
+ box-shadow:inset 0 0 0 1px var(--cv-focus);
+}
+
+/* Tab labels carry identity. Hover may light a row but cannot change its seat. */
+html.wb-desktop #workspace .terminal-tabs{min-width:0;gap:4px;scrollbar-width:thin;scrollbar-color:var(--cv-line) transparent}
+html.wb-desktop #workspace :is(.aura-terminal-tabs,.wb-float-tabs) .terminal-tab{flex:1 1 134px;min-width:96px;max-width:211px}
+html.wb-desktop #workspace .terminal-tab{display:inline-flex;min-width:0;padding:2px 3px;gap:2px;border-radius:9px;color:var(--cv-muted)}
+html.wb-desktop #workspace .terminal-tab:has(.terminal-tab-label[aria-pressed=true]){
+ color:var(--cv-seg-ink);background:var(--cv-seg-fill);box-shadow:inset 0 0 0 1px var(--cv-seg-line)
+}
+html.wb-desktop #workspace .terminal-tab .terminal-tab-label{flex:1;white-space:nowrap;min-width:0;display:flex;align-items:center;gap:5px;overflow:hidden}
+html.wb-desktop #workspace .terminal-tab .terminal-tab-name{min-width:0;font-size:12px}
+html.wb-desktop #workspace .terminal-tab :is(.tab-close,.terminal-tab-label){
+ box-shadow:none;border:0;background-color:transparent;color:inherit;min-height:28px;height:28px;padding:0 4px;border-radius:7px
+}
+html.wb-desktop #workspace .terminal-tab .tab-close{flex:0 0 24px;min-width:24px;font-size:14px;padding:0}
+html.wb-desktop #workspace .terminal-tab .tab-close:hover{background:var(--cv-alert-soft);color:var(--cv-alert)}
+html.wb-desktop #workspace .terminal-tab-label .terminal-index{background:var(--cv-paper);color:var(--cv-muted);border-radius:5px}
+html.wb-desktop #workspace .terminal-tab-label[aria-pressed=true] .terminal-index{background:var(--cv-action);color:var(--cv-on-action)}
+html.wb-desktop #workspace #cove-session-rail .terminal-tab{flex:0 0 auto;width:100%;max-width:none}
+html.wb-desktop #workspace .terminal-card .terminal-heading{
+ background:var(--cv-base);color:var(--cv-ink);border-color:var(--cv-line);
+ padding:6px 9px;align-items:center;
+}
+html.wb-desktop #workspace .terminal-card .term-context{color:var(--cv-muted)}
+html.wb-desktop #workspace .terminal-card .selected-pane{color:var(--cv-accent);font-weight:650}
+html.wb-desktop #workspace .terminal-card .selected-pane::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;margin-inline-end:4px;vertical-align:2px}
+html.wb-desktop #workspace .terminal-heading .actions>button{
+ background-color:transparent;color:var(--cv-accent);border:0;padding:3px 5px;min-height:27px;border-radius:6px;
+}
+html.wb-desktop #workspace .terminal-heading .actions>button:hover:not(:disabled){background-color:var(--cv-hover)}
+html.wb-desktop #workspace .terminal-heading .actions>button.close-pane:hover{color:var(--cv-alert);background-color:var(--cv-alert-soft)}
+html.wb-desktop #workspace .terminal-card.focused{border-color:var(--cv-focus)}
+html.wb-desktop #workspace .terminal-card.focused .terminal-heading{box-shadow:inset 0 1px var(--cv-glass-rim)}
+html.wb-desktop #workspace .terminal-card .xterm-host{padding:7px 8px 5px}
+@container (min-width:232px) and (max-width:360px){
+ html.wb-desktop #workspace .wb-app-window .terminal-card .terminal-heading{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center;padding:5px 6px
+ }
+ html.wb-desktop #workspace .wb-app-window .terminal-card .terminal-heading :is(.actions,.terminal-label){min-width:0;flex-wrap:nowrap;gap:3px}
+ html.wb-desktop #workspace .terminal-card .term-name{font-size:13px}
+ html.wb-desktop #workspace .terminal-card .term-context{font-size:12px;line-height:1.35}
+ html.wb-desktop #workspace .terminal-card .terminal-heading button{min-width:22px;font-size:12px;padding-inline:3px}
+ html.wb-desktop #workspace .terminal-card .xterm-host{padding:5px 6px 4px}
+}
+
+/* Glass backing applies to overlays, not the text and controls inside. */
+html.wb-desktop body :is(.p-popover,.p-dialog,.editor-dialog){
+ background:linear-gradient(155deg,var(--cv-glass-rim),transparent 72%),var(--cv-glass);
+ color:var(--cv-ink);border:1px solid var(--cv-line);border-radius:17px;
+ box-shadow:0 14px 38px var(--cv-shadow),inset 0 1px var(--cv-glass-rim);
+}
+html.wb-desktop body :is(.p-popover,.p-dialog){
+ --p-popover-background:var(--cv-glass);--p-popover-border-color:var(--cv-line);--p-popover-color:var(--cv-ink);
+ --p-dialog-background:var(--cv-glass);--p-dialog-border-color:var(--cv-line);--p-dialog-color:var(--cv-ink);
+}
+html.wb-desktop body .editor-dialog::backdrop,html.wb-desktop body .p-dialog-mask.p-overlay-mask{
+ background:rgb(18 37 58 / .32);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)
+}
+html.wb-desktop body :is(.p-popover,.editor-dialog){
+ scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--cv-muted) 43%,transparent) transparent;
+}
+html.wb-desktop body :is(.split-layout-menu,.split-peer-menu,.aura-appearance).p-popover{
+ min-width:0;max-height:calc(100dvh - 16px);width:min(353px,calc(100vw - 18px));
+}
+html.wb-desktop body :is(.split-layout-menu,.split-peer-menu,.aura-appearance).p-popover.p-popover-flipped[style*="top: 0px"]{margin-top:8px}
+html.wb-desktop body :is(.split-layout-menu,.split-peer-menu,.aura-appearance).p-popover[style*="inset-inline-start: 0px"]{margin-inline-start:8px}
+html.wb-desktop body :is(.split-layout-menu,.split-peer-menu,.aura-appearance) .p-popover-content{
+ max-height:calc(100dvh - 23px);overflow:auto;overscroll-behavior:contain;padding:9px 12px
+}
+html.wb-desktop body .split-peer-menu:has(.p-select-open) .p-popover-content{overflow:visible}
+html.wb-desktop body .cv-split-choice{display:grid;min-width:0;gap:7px}
+html.wb-desktop body .cv-split-choice .p-select{min-width:0;width:100%}
+html.wb-desktop body .cv-split-choice :is(.p-select-label,.p-select-option-label){min-width:0;white-space:normal;overflow-wrap:anywhere}
+html.wb-desktop body .cv-split-choice>label{font-size:13px;font-weight:620}
+html.wb-desktop body .cv-split-choice small,html.wb-desktop body .cv-split-help{color:var(--cv-muted);font-size:12px;line-height:1.4}
+html.wb-desktop body .cv-layout-options,html.wb-desktop body .split-peer-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+html.wb-desktop body :is(.cv-layout-options,.split-peer-actions) button{min-width:0;white-space:normal;line-height:1.3;text-align:start;gap:7px;min-height:35px;padding:4px 6px;font-weight:540}
+html.wb-desktop body .cv-layout-options button{justify-content:start}
+html.wb-desktop body :is(.cv-layout-options,.split-peer-actions) button[data-layout]::before{
+ content:"";flex:none;width:16px;height:14px;border:1.5px solid currentColor;border-radius:4px;box-sizing:border-box;
+ background:linear-gradient(90deg,transparent calc(50% - .6px),currentColor 50%,transparent calc(50% + .9px));
+}
+html.wb-desktop body button[data-layout=custom]::before{background:repeating-linear-gradient(90deg,transparent 0 4px,currentColor 4px 5px)}
+html.wb-desktop body button:is([data-layout=below],[data-layout=rows])::before{
+ background:linear-gradient(transparent calc(50% - .6px),currentColor 50%,transparent calc(50% + .9px));
+}
+html.wb-desktop body button:is([data-layout=tabs],[data-layout=rename],[data-layout=floating])::before{background:none}
+html.wb-desktop body button[data-layout=rename]:last-child:nth-child(odd){grid-column:1/-1;justify-content:center}
+html.wb-desktop body .cv-layout-options button[aria-pressed=true]{color:var(--cv-seg-ink);background-color:var(--cv-seg-fill);box-shadow:inset 0 0 0 1px var(--cv-seg-line)}
+html.wb-desktop body .cv-layout-options button[aria-pressed=true]:hover{background-color:var(--cv-seg-fill);box-shadow:inset 0 0 0 1px var(--cv-focus)}
+html.wb-desktop body .cv-split-help{grid-column:1/-1;padding:4px 2px}
+html.wb-desktop body .cv-appearance-sheet{display:grid;min-width:0;gap:9px}
+html.wb-desktop body .cv-appearance-sheet h2{margin:0;display:flex;gap:8px;align-items:center;font-size:15px;padding:2px}
+.cv-appearance-icon{border:1px solid currentColor;width:17px;height:17px;border-radius:50%;color:var(--cv-accent);background:linear-gradient(90deg, currentColor 48%,transparent 49%)}
+html.wb-desktop body .cv-appearance-sheet .aura-settings-field{min-width:0;gap:4px}
+html.wb-desktop body .cv-appearance-sheet .aura-settings-field label{color:var(--cv-muted);font-size:13px;font-weight:560}
+html.wb-desktop body .cv-terminal-theme-choices{position:relative}
+html.wb-desktop body .cv-current-swatch{position:absolute;inset-inline-end:0;top:0;max-width:55%;font-size:11px;color:var(--cv-muted);white-space:nowrap}
+html.wb-desktop body .cv-theme-strip{gap:2px;min-width:0}
+html.wb-desktop body .cv-theme-strip button{
+ flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;
+ min-height:36px;padding:4px 2px;overflow:hidden;
+}
+html.wb-desktop body .cv-theme-workspace button{min-height:48px}
+html.wb-desktop body .cv-swatch-label{font-size:11px;max-width:100%;text-overflow:ellipsis;overflow:hidden}
+.cv-swatch{background:var(--swatch);color:var(--swatch-ink);width:29px;height:22px;display:grid;place-items:center;border-radius:7px;border:1px solid color-mix(in srgb,var(--swatch-ink) 28%,transparent);box-shadow:0 1px 4px var(--cv-shadow)}
+.cv-theme-workspace .cv-swatch{width:40px;height:24px;border-radius:7px}
+.cv-swatch-custom{background:conic-gradient(#b77ef8,#5caeff,#75cfc4,#e9e481,#eeac89,#b77ef8);color:#24365a}
+html.wb-desktop body .cv-appearance-sheet .aura-settings-actions{display:flex;align-items:center;gap:3px;border-top:1px solid var(--cv-line);padding-top:6px;margin:0}
+html.wb-desktop body .cv-appearance-sheet .cv-appearance-done{margin-inline-start:auto}
+
+/* Keep the four Dock slots fixed. Current app = underline; pointer never impersonates it. */
+html.wb-desktop:not(.wb-entry) .navigation#workbench-navigation{
+ gap:5px;background:var(--cv-dock);border:1px solid var(--cv-glass-rim);
+ box-shadow:0 9px 23px var(--cv-shadow),inset 0 1px var(--cv-glass-rim);
+ backdrop-filter:blur(18px) saturate(1.17);-webkit-backdrop-filter:blur(18px) saturate(1.17);
+}
+html.wb-desktop .navigation#workbench-navigation>button[data-view]{
+ position:relative;width:50px;min-width:50px;min-height:48px;padding:1px;display:grid;place-items:center;
+ background-color:transparent;border:1px solid transparent;border-radius:11px;box-shadow:none;
+ transition:background-color var(--cv-speed),border-color var(--cv-speed);
+}
+html.wb-desktop .navigation#workbench-navigation>button[data-view]:is([aria-current=page],[aria-expanded=true]){
+ background-color:transparent;border-color:transparent;box-shadow:none;
+}
+html.wb-desktop .navigation#workbench-navigation>button[data-view]:hover{
+ background-color:color-mix(in srgb,var(--cv-glass-rim) 21%,transparent);border-color:color-mix(in srgb,var(--cv-glass-rim) 38%,transparent);
+}
+html.wb-desktop .navigation#workbench-navigation .wb-dock-icon{
+ transform-origin:center 85%;transition:transform 185ms var(--cv-curve),filter 155ms var(--cv-curve);
+}
+html.wb-desktop .navigation#workbench-navigation>button[data-view]:hover .wb-dock-icon{
+ transform:translateY(-2px) scale(1.06);filter:drop-shadow(0 3px 3px var(--cv-shadow));z-index:1;
+}
+html.wb-desktop .navigation#workbench-navigation>button[data-view]:active .wb-dock-icon{transform:translateY(1px) scale(.98)}
+html.wb-desktop .navigation#workbench-navigation>button[data-view]:focus-visible{outline:2px solid var(--cv-focus)}
+html.wb-desktop .wb-window-picker{background:var(--cv-glass);border:1px solid var(--cv-line);box-shadow:0 14px 29px var(--cv-shadow)}
+html.wb-desktop .wb-picker-thumb-panes .wb-preview-branch{display:grid;min-width:0;min-height:0;flex:1;gap:2px}
+html.wb-desktop .wb-picker-thumb-panes .wb-picker-thumb-pane{min-width:0;min-height:0}
+html.wb-desktop .wb-preview-number{font-size:9px;font-weight:650;color:var(--cv-accent)}
+html.wb-desktop .wb-preview-tabs{display:flex;gap:1px;align-items:center;min-width:0;overflow:hidden}
+html.wb-desktop .wb-preview-tabs>*{padding-inline:2px;font-size:8px;background:var(--cv-base);border-radius:2px}
+html.wb-desktop .wb-preview-tabs .wb-preview-selected{color:var(--cv-on-action);background:var(--cv-action)}
+html.wb-desktop .wb-preview-free .wb-picker-thumb-pane{position:relative;max-width:80%}
+html.wb-desktop .wb-preview-free .wb-picker-thumb-pane+.wb-picker-thumb-pane{margin-inline-start:-12%}
+
+html.wb-desktop .wb-app-window.wb-custom-resize{resize:none}
+html.wb-desktop .wb-window-resizer{position:absolute;width:19px;height:19px;z-index:5;padding:0;min-width:0;min-height:0;border:0;box-shadow:none;background:none;touch-action:none}
+html.wb-desktop .wb-window-resizer[data-edge^=n]{top:0}
+html.wb-desktop .wb-window-resizer[data-edge^=s]{bottom:0}
+html.wb-desktop .wb-window-resizer[data-edge$=w]{left:0}
+html.wb-desktop .wb-window-resizer[data-edge$=e]{right:0}
+html.wb-desktop .wb-window-resizer:is([data-edge=nw],[data-edge=se]){cursor:nwse-resize}
+html.wb-desktop .wb-window-resizer:is([data-edge=sw],[data-edge=ne]){cursor:nesw-resize}
+html.wb-desktop .wb-window-resizer:is(:hover,:focus-visible)::after{
+ content:"";position:absolute;inset:6px 6px 3px;border-bottom:2px solid var(--cv-accent);border-radius:0 0 4px 4px;transform:rotate(-45deg)
+}
+html.wb-desktop .wb-app-window.wb-custom-resize>.wb-window-title{padding-inline:19px}
+html.wb-desktop :is(.wb-compact,.workspace[data-fullscreen],.wb-app-window.is-filled) .wb-window-resizer{display:none}
+
+@media(max-width:480px) and (min-height:501px){
+ html.wb-desktop .wb-app-window>.wb-window-title,html.wb-desktop .wb-file-stage>.wb-window-title{min-height:39px}
+ html.wb-desktop #workspace #view-terminal .wb-session-layout .aura-terminal-tabs .terminal-tabs{gap:2px;padding:2px 1px;scrollbar-width:none}
+ html.wb-desktop #workspace #view-terminal .wb-session-layout .aura-terminal-tabs .terminal-tab{flex:1 1 74px;min-width:72px;max-width:175px;padding-inline:2px 0;gap:0}
+ html.wb-desktop #workspace #view-terminal .wb-session-layout .aura-terminal-tabs .terminal-tab .terminal-index{min-width:16px;height:18px;padding-inline:1px}
+ html.wb-desktop #workspace #view-terminal .wb-session-layout .aura-terminal-tabs .terminal-tab .terminal-tab-label{padding-inline:1px;gap:3px}
+ html.wb-desktop #workspace #view-terminal .wb-session-layout .aura-terminal-tabs .terminal-tabs:has(.terminal-tab:nth-child(5)){scrollbar-width:thin;scroll-snap-type:x proximity}
+ html.wb-desktop #workspace #view-terminal .wb-session-layout .aura-terminal-tabs .terminal-tabs:has(.terminal-tab:nth-child(5)) .terminal-tab{min-width:108px;scroll-snap-align:start}
+ html.wb-desktop #workspace .aura-dock>.aura-edge-toggle .cv-side-label{display:inline}
+}
+@media(max-width:410px){
+ html.wb-desktop .navigation#workbench-navigation>button[data-view]{width:43px;min-width:43px;min-height:39px}
+ html.wb-desktop .topbar .aura-tools{gap:2px}
+ html.wb-desktop .topbar .aura-tools>.p-button{padding-inline:4px}
+ html.wb-desktop body .cv-swatch-label{font-size:10px}
+}
+@media(max-height:500px) and (min-width:500px){
+ html.wb-desktop .wb-app-window>.wb-window-title,html.wb-desktop .wb-file-stage>.wb-window-title{min-height:34px}
+ html.wb-desktop .navigation#workbench-navigation>button[data-view]{width:43px;min-width:43px;min-height:34px}
+ html.wb-desktop .navigation#workbench-navigation .wb-dock-icon,html.wb-desktop .navigation#workbench-navigation .wb-dock-icon svg{width:28px;height:28px}
+ html.wb-desktop #workspace .aura-dock>.aura-edge-toggle .cv-side-label{display:inline}
+ html.wb-desktop #workspace .terminal-card .terminal-heading{padding:3px 6px}
+ html.wb-desktop #workspace .terminal-card .xterm-host{padding:4px 6px}
+ html.wb-desktop body .cv-layout-options button{min-height:32px}
+}
+@media(max-height:500px) and (min-width:500px) and (max-width:790px){
+ html.wb-desktop #workspace #aura-workspace .aura-status :is(.p-tag,.cv-current-long){display:none}
+ html.wb-desktop #workspace #aura-workspace .aura-status .cv-current-compact{display:block;font-weight:550}
+}
+@media(prefers-reduced-motion:reduce){
+ html.wb-desktop :is(button,input,textarea,.p-select,.cv-lens,.wb-dock-icon){animation:none!important;transition:none!important}
+ html.wb-desktop body [data-cv-active]::before{transition:none!important}
+ html.wb-desktop .navigation#workbench-navigation>button[data-view] .wb-dock-icon{transform:none!important}
+}
+
+/* Keep the wallpaper bytes and default appearance, independent of terminal palette. */
+html.wb-desktop.theme-dark #wb-cove-wallpaper{filter:none}
+html.wb-desktop .wb-desktop-language{border-radius:8px;border-color:transparent;background:transparent;color:var(--cv-muted)}
+html.wb-desktop .wb-desktop-language:is(:hover,:focus-within){background:var(--cv-hover);border-color:var(--cv-line)}
+html.wb-desktop .wb-desktop-language .wb-language-badge{color:var(--cv-accent);background:var(--cv-tint)}
+html.wb-desktop .wb-desktop-language select{max-width:94px!important;min-width:0}
+@media(max-width:360px){html.wb-desktop .masthead-tools .wb-desktop-language select{max-width:65px!important}}
+html.wb-desktop .navigation#workbench-navigation button[aria-current=page]::after{
+ width:12px;height:3px;border-radius:3px;left:calc(50% - 6px);bottom:1px;background:var(--cv-accent)
+}
+
+/* File review: independent pane geometry, visible target and read-only failed drafts. */
+html.wb-desktop #workspace .wb-file-stage{container-type:inline-size;container-name:cv-file}
+html.wb-desktop #workspace #wb-file-body{min-height:0;scrollbar-gutter:stable}
+html.wb-desktop body .wb-dual-mode{display:none}
+@container (max-width:500px){html.wb-desktop body .aura-connections .wb-dual-mode{display:flex}}
+@media(min-width:1346px){
+ html.wb-desktop #workspace.wb-file-review .wb-file-stage{left:auto;width:clamp(500px,calc(100vw - 765px),612px)}
+ html.wb-desktop #workspace.wb-file-review .wb-file-origin{right:calc(1% + clamp(500px,calc(100vw - 765px),612px) + 9px)!important}
+}
+html.wb-desktop #workspace #wb-file-body .aura-files{
+ min-height:100%;display:flex;flex-direction:column;gap:5px;padding:0;
+}
+html.wb-desktop #workspace #wb-file-body .wb-dual-wrap{flex:1;display:flex;flex-direction:column;min-height:0}
+html.wb-desktop #workspace #wb-file-body .wb-dual{grid-template-columns:minmax(0,43fr) minmax(0,57fr);flex:1;gap:7px;min-height:0}
+html.wb-desktop #workspace .wb-dual-pane{background:var(--cv-paper);border-color:var(--cv-line);border-radius:12px}
+html.wb-desktop #workspace .wb-dual-pane>header{padding:8px 10px;color:var(--cv-ink);background:var(--cv-base);font-size:13px}
+html.wb-desktop #workspace .wb-dual-local footer{margin-top:7px;border-top:1px solid var(--cv-line);overflow-wrap:anywhere}
+html.wb-desktop #workspace #wb-file-body .wb-dual-local>.p-button{min-height:33px;border-radius:10px;background:var(--cv-tint)}
+html.wb-desktop #workspace #wb-file-body .file-navigation{
+ display:flex;align-items:center;justify-content:space-between;gap:3px;padding:3px 5px;flex-wrap:wrap
+}
+html.wb-desktop #workspace #wb-file-body .file-navigation .p-button{min-width:24px;min-height:27px;padding:1px 3px}
+html.wb-desktop #workspace #wb-file-body .file-navigation .file-tool-icon{display:block}
+html.wb-desktop #workspace .file-navigation button>span{display:none}
+html.wb-desktop #workspace #wb-file-body .file-hidden-toggle{font-size:11px;display:flex;align-items:center;gap:4px;color:var(--cv-muted)}
+html.wb-desktop #workspace .cv-switch input[role=switch]{
+ appearance:none;margin:0;position:relative;width:28px;height:16px;border-radius:9px;
+ border:0;background:color-mix(in srgb,var(--cv-muted) 68%,var(--cv-paper));cursor:pointer;
+ flex:none;transition:background-color var(--cv-speed);
+}
+html.wb-desktop #workspace .cv-switch input[role=switch]::before{
+ content:"";width:12px;height:12px;position:absolute;top:2px;left:2px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #173a5a3f;transition:transform 132ms var(--cv-curve);
+}
+html.wb-desktop #workspace .cv-switch input[role=switch]:checked{background:var(--cv-action)}
+html.wb-desktop #workspace .cv-switch input[role=switch]:checked::before{transform:translateX(12px)}
+html.wb-desktop #workspace .cv-switch input[role=switch]:focus-visible{outline:2px solid var(--cv-focus);outline-offset:2px}
+html.wb-desktop #workspace #wb-file-body .file-path{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px}
+html.wb-desktop #workspace #wb-file-body .file-path input{min-width:0;width:100%}
+html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item){display:grid;grid-template-columns:13px minmax(0,1fr) auto auto;align-items:center;gap:3px 5px}
+html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item) .file-name{grid-column:2;min-width:0}
+html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item) .file-size{grid-column:3}
+html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item)>.p-button{grid-column:4;min-height:27px}
+html.wb-desktop #workspace #wb-file-body .file-item .file-name{overflow-wrap:anywhere}
+html.wb-desktop #workspace #wb-file-body .file-list{max-height:min(49dvh,460px);min-height:34px;scrollbar-width:thin;scrollbar-gutter:stable}
+html.wb-desktop #workspace #wb-file-body .cv-directory-result:focus{outline:1px solid var(--cv-focus);outline-offset:-2px;border-radius:5px}
+html.wb-desktop #workspace #wb-file-body .file-target{min-width:0;overflow-wrap:anywhere}
+html.wb-desktop #workspace #wb-file-body .file-path .p-button{min-width:0;padding-inline:6px}
+html.wb-desktop #workspace #wb-file-body .file-error{
+ margin:0;padding:7px 9px;border-radius:8px;color:var(--cv-alert);background:var(--cv-alert-soft);line-height:1.4;overflow-wrap:anywhere
+}
+html.wb-desktop #workspace .wb-file-transfers{
+ padding:1px 8px 3px;background:var(--cv-glass);border-color:var(--cv-line);box-shadow:inset 0 1px var(--cv-glass-rim)
+}
+@container cv-file (max-width:501px){
+ html.wb-desktop #workspace #wb-file-body .wb-dual-mode{display:flex}
+ html.wb-desktop #workspace #wb-file-body .wb-dual{grid-template-columns:minmax(0,1fr)}
+ html.wb-desktop #workspace #wb-file-body .wb-dual[data-file-side=remote] .wb-dual-local,
+ html.wb-desktop #workspace #wb-file-body .wb-dual[data-file-side=local] .wb-dual-remote{display:none}
+}
+@container cv-file (max-width:265px){
+ html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item){grid-template-columns:13px minmax(0,1fr) auto}
+ html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item) .file-name{grid-column:2 / -1}
+ html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item) .file-size{grid-column:2}
+ html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item)>.p-button{grid-column:3}
+}
+@media(max-height:455px){
+ html.wb-desktop #workspace #wb-file-body .wb-dual-pane>header{padding:4px 7px}
+ html.wb-desktop #workspace #wb-file-body .wb-dual-pane .file-target{padding-block:3px}
+ html.wb-desktop #workspace #wb-file-body .file-navigation .p-button{min-height:25px}
+ html.wb-desktop #workspace #wb-file-body .file-breadcrumbs{padding-block:0}
+ html.wb-desktop #workspace #wb-file-body .file-path{padding-block:2px}
+ html.wb-desktop #workspace #wb-file-body .file-actions{padding-bottom:2px}
+ html.wb-desktop #workspace #wb-file-body .file-item:not(.folder-item){padding-block:3px}
+}
+@media(prefers-reduced-motion:reduce){
+ html.wb-desktop #workspace .cv-switch input[role=switch]::before{transition:none}
+}
+
+
+/* Match Cove layout rhythm: selected plate is rendered once and compact
+   launchers share one row rather than cutting a line out of the terminal. */
+html.wb-desktop body #view-terminal #aura-operation-tabs .p-tablist-tab-list{
+ background:var(--cv-track);padding:3px;border-radius:11px;
+}
+html.wb-desktop body #view-terminal #aura-operation-tabs .p-tablist-tab-list .p-tab{
+ min-width:0;min-height:29px;border-radius:8px;color:var(--cv-muted);
+}
+html.wb-desktop body #view-terminal #aura-operation-tabs .p-tablist-tab-list .p-tab[aria-selected=true]{
+ color:var(--cv-seg-ink);background-color:var(--cv-seg-fill);box-shadow:inset 0 0 0 1px var(--cv-seg-line);
+}
+html.wb-desktop body #view-terminal #aura-operation-tabs .p-tablist-tab-list[data-cv-active] .p-tab[aria-selected=true]{
+ background-color:transparent;box-shadow:none;
+}
+html.wb-desktop body #view-terminal #aura-operation-tabs .p-tablist-tab-list[data-cv-active] .p-tab[aria-selected=true]:hover{
+ box-shadow:inset 0 0 0 1px var(--cv-focus);
+}
+html.wb-desktop #workspace .wb-window-tools button{
+ background-color:transparent;border:1px solid transparent;box-shadow:none;
+}
+html.wb-desktop #workspace .wb-window-tools button:hover:not(:disabled){background-color:var(--cv-hover);border-color:var(--cv-line)}
+@media(min-width:1250px) and (min-height:670px){
+ html.wb-desktop #workspace:not(.wb-file-review,.wb-compact):not(:has(>.wb-app-window[data-window^=terminal-]:not([hidden])))>.wb-app-window[data-window=terminal]:not(.is-filled){
+   inset:4% 8.4% 7%;
+ }
+}
+@media(max-width:480px) and (min-height:501px){
+ html.wb-desktop:not(.wb-entry) #workspace.workspace:not([data-fullscreen]):not(:has(>#notice:not([hidden]))) {
+   top:48px;bottom:calc(60px + env(safe-area-inset-bottom));
+ }
+ html.wb-desktop:not(.wb-entry) .navigation#workbench-navigation{padding-block:2px;gap:4px;min-height:45px}
+ html.wb-desktop .navigation#workbench-navigation>button[data-view]{min-height:41px;height:41px}
+ html.wb-desktop #workspace .wb-app-window>.wb-window-title,html.wb-desktop #workspace #wb-file-stage>.wb-window-title{
+   min-height:38px;padding-block:0;
+ }
+ html.wb-desktop #workspace .wb-app-window #aura-workspace{
+   display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+   grid-template-rows:minmax(0,1fr) max-content max-content max-content;
+   gap:0;flex:1;align-items:stretch;
+ }
+ html.wb-desktop #workspace #aura-workspace :is(.aura-dock,#aura-transfers,.file-dock){display:contents}
+ html.wb-desktop #workspace #aura-workspace .aura-splitter{grid-area:1/1/2/-1;min-height:0;align-self:stretch}
+ html.wb-desktop #workspace #aura-workspace :is(#expand-connections,#expand-operations,.file-dock-toggle){
+   min-height:31px;margin:1px 3px;padding:1px 5px;justify-self:center;
+   align-self:center;max-width:100%;white-space:nowrap;
+ }
+ html.wb-desktop #workspace #aura-workspace #expand-connections{grid-area:2/1}
+ html.wb-desktop #workspace #aura-workspace .file-dock-toggle{grid-area:2/2}
+ html.wb-desktop #workspace #aura-workspace #expand-operations{grid-area:2/3;font-size:12px}
+ html.wb-desktop #workspace #aura-workspace .file-jobs{grid-area:3/1/4/-1;max-height:min(25dvh,153px)}
+ html.wb-desktop #workspace #aura-workspace .aura-status{
+   grid-area:4/1/5/-1;margin:0;padding:4px 7px;min-height:36px;line-height:1.3;
+ }
+ html.wb-desktop #workspace #view-terminal .aura-terminal-toolbar{min-height:34px;padding:1px 5px}
+ html.wb-desktop #workspace #view-terminal .aura-terminal-toolbar>.p-button{min-height:29px;padding-block:1px}
+ html.wb-desktop #workspace #view-terminal .aura-terminal-body{padding:3px}
+}
+

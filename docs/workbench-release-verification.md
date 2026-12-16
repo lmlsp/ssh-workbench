@@ -96,6 +96,26 @@ PY
 
 检查包内文件和第三方声明，另存清单、工具版本、运行环境摘要及对应完整源码。包内不含账号、密钥、配置、数据库、测试夹具或虚拟环境。不要在这种精简运行目录里重跑 `npm ci`。实际部署时切换为目标环境专属数据目录，**不能沿用上面的临时测试目录**。放在 `releases/<完整 SHA>` 下时应用优先取目录名作为版本；普通归档目录则读取 `revision.txt`。
 
+### 已封存运行包：避免「关于」显示新版本但服务器仍发旧页面
+
+启动程序只做基础文件检查，不能把能启动或「关于」当作产物一致的证据。
+在从可信源码完成锁定构建并验收后，使用 `tools/release_preflight.py` 创建清单。
+它覆盖首页所引用的实际静态资产和 Python 运行文件；保存输出的清单 SHA-256 到独立发布记录。**核验时使用该固定哈希，不要临时重做清单。**
+随运行包附带的 `release-manifest.json` 已由交付方封存，不需要 `seal` 重建：
+
+```bash
+python3 tools/release_preflight.py check \
+  --root "$RELEASE" --manifest "$RELEASE/release-manifest.json" \
+  --expect-manifest-sha256 "$RECORDED_MANIFEST_SHA256"
+# 启动待核应用后，用与预启动相同的固定哈希，再对回环实际响应确认：
+python3 tools/release_preflight.py check \
+  --root "$RELEASE" --manifest "$RELEASE/release-manifest.json" \
+  --expect-manifest-sha256 "$RECORDED_MANIFEST_SHA256" \
+  --loopback-url http://127.0.0.1:14441
+```
+
+任何一步失败，不切入口；核对实际启动目录和清单，不关闭门槛。HTTP 核验仅适合直接回环，既不请求公网也不登录；目标反向代理、证书和访问控制仍需在批准环境分别验收。正式服务器的数据、密钥、旧进程不由这条只读检查改动。
+
 ## 三、在获批的独立环境验收
 
 - **运行身份与持久化**：使用专用非 root 用户。默认监听 `127.0.0.1:14441`，本机终端默认关闭。设置独立于版本目录的绝对路径 `WORKBENCH_DATA_DIR`，属主为运行用户、目录权限 0700；否则每个版本默认使用自己目录下的 `.data`。首次安装才按 README 交互设置管理员密码，升级不要重设。密钥默认位于数据目录；若指定 `WORKBENCH_KEY_FILE`，必须另行备份和恢复匹配密钥，权限 0600。

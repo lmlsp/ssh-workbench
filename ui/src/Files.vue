@@ -51,6 +51,8 @@ const fileInput=ref(null), stagedFile=ref(null), fileSide=ref('remote');
 const transferPanel=ref(false);
 const apiError=ref('');
 const dialog=ref(null);
+const dialogField=ref(null);
+let dialogOrigin=null;
 const field=ref('');
 const dialogError=ref('');
 const submitting=ref(false);
@@ -132,6 +134,8 @@ function pathFor(directory,name) {
 async function browse(directory) {
   if(!directory||!canBrowse.value||!scope.value)return;
   const destination=target(directory);
+  const origin=document.activeElement;
+  const pane=origin?.closest('.wb-dual-remote');
   if(!folder.value)folders.set(destination.scope,{directory:'',home:'',entries:[],loading:false,error:''});
   const view=folders.get(destination.scope);
   const terminalDirectory=props.state.directory;
@@ -156,6 +160,17 @@ async function browse(directory) {
       : error.message;
   }finally{
     view.loading=false;
+    // Some browsers drop focus while a path action is temporarily disabled,
+    // or when entering a directory removes the selected row from the list.
+    if(pane&&sameTarget(destination)&&destination.terminal===props.state?.terminalId&&props.visible){
+      await nextTick();
+      if((document.activeElement===document.body||document.activeElement===origin)&&
+          sameTarget(destination)&&destination.terminal===props.state?.terminalId&&props.visible&&pane.isConnected&&!pane.closest('[inert]')){
+        const next=origin?.isConnected&&!origin.disabled?origin:
+          (pane.querySelector('.cv-directory-result:not([hidden])')||pane.querySelector('input'));
+        next?.focus({preventScroll:true});
+      }
+    }
   }
 }
 
@@ -266,6 +281,7 @@ function uploadStaged(){
 }
 
 async function download(entry) {
+  if(!canTransfer.value||entry.kind!=='file')return;
   const destination=target(folder.value.directory);
   apiError.value='';
   try{
@@ -281,6 +297,8 @@ async function download(entry) {
 }
 
 function createFolder() {
+  if(!canTransfer.value)return;
+  dialogOrigin=document.activeElement;
   field.value='';
   dialogError.value='';
   dialog.value={type:'mkdir',destination:target(folder.value.directory)};
@@ -292,7 +310,7 @@ async function saveFolder() {
   dialogError.value='';
   try {
     await request('files',{mode:'mkdir',...destination,name:field.value});
-    dialog.value=null;
+    closeDialog(true);
     if(sameTarget(destination)){
       await nextTick();
       if(canBrowse.value)await browse(destination.directory);
@@ -302,11 +320,20 @@ async function saveFolder() {
   finally{submitting.value=false;}
 }
 
+function focusFileDialog(){
+  if(dialog.value?.type==='mkdir'&&matchMedia('(pointer:fine)').matches)
+    dialogField.value?.$el?.focus({preventScroll:true});
+}
 function closeDialog(confirmed=false) {
-  const resolver=resolveClose, closing=dialog.value;
+  const resolver=resolveClose, closing=dialog.value,origin=dialogOrigin;
+  dialogOrigin=null;
   resolveClose=undefined;
   dialog.value=null;
   resolver?.(confirmed);
+  if(closing?.type==='mkdir'&&origin?.isConnected)void nextTick(()=>{
+    if(!dialog.value&&props.visible&&sameTarget(closing.destination)&&document.activeElement===document.body)
+      origin.focus({preventScroll:true});
+  });
   // Cancel only the conflict decision. Keep the explicitly chosen local
   // file if this is still the original session, so another folder can be
   // chosen without repeating the system picker. Nothing is auto-submitted.
@@ -352,6 +379,7 @@ onBeforeUnmount(()=>{
     <div v-if="scope" class="wb-dual-wrap">
       <div class="wb-dual-mode" role="group" :aria-label="t('文件面板','File pane')">
         <button type="button" :aria-pressed="fileSide==='local'" @click="fileSide='local'">{{ t('本地','Local') }}</button>
+        <button v-if="fileWindow" type="button" :aria-pressed="fileSide==='both'" @click="fileSide='both'">{{ t('双栏','Both') }}</button>
         <button type="button" :aria-pressed="fileSide==='remote'" @click="fileSide='remote'">{{ t('远程','Remote') }}</button>
       </div>
       <div class="wb-dual" :data-file-side="fileSide">
@@ -412,12 +440,12 @@ onBeforeUnmount(()=>{
           <svg class="file-tool-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a7 7 0 1 0 0 6m0-10v5h-5"/></svg>
           <span>{{ t('刷新','Refresh') }}</span>
         </Button>
-        <label class="file-hidden-toggle"><input v-model="showHidden" type="checkbox">{{ t('显示隐藏文件','Show hidden files') }}</label>
+        <label class="file-hidden-toggle cv-switch"><input v-model="showHidden" type="checkbox" role="switch"><span>{{ t('隐藏项','Hidden') }}</span></label>
       </div>
       <div class="file-actions">
         <Button :label="t('新建文件夹','New folder')" size="small" severity="secondary" outlined :disabled="!canTransfer" @click="createFolder"/>
       </div>
-      <ul v-if="visibleEntries.length" ref="remoteList" class="file-list" @scroll.passive="rememberListOffset" :aria-label="t('目录内容','Directory contents')">
+      <ul v-if="visibleEntries.length" ref="remoteList" class="file-list cv-directory-result" tabindex="-1" @scroll.passive="rememberListOffset" :aria-label="t('目录内容','Directory contents')">
         <li v-for="entry in visibleEntries" :key="entry.name">
           <button v-if="entry.kind==='directory'" class="file-item folder-item" :disabled="!canBrowse" :title="entry.name"
                   @click="browse(pathFor(folder.directory,entry.name))">
@@ -432,7 +460,7 @@ onBeforeUnmount(()=>{
           </div>
         </li>
       </ul>
-      <p v-else-if="folder?.directory&&!folder.loading" class="aura-empty">{{ folder.entries.length?t('此目录仅含隐藏项目。','This directory contains only hidden entries.'):t('这个目录是空的。','This directory is empty.') }}</p>
+      <p v-else-if="folder?.directory&&!folder.loading" class="aura-empty cv-directory-result" tabindex="-1" role="status">{{ folder.entries.length?t('此目录仅含隐藏项目。','This directory contains only hidden entries.'):t('这个目录是空的。','This directory is empty.') }}</p>
       </section>
       </div>
     </div>
@@ -469,7 +497,7 @@ onBeforeUnmount(()=>{
 
   <Dialog :appendTo="overlayHost" :visible="Boolean(dialog)" modal :closable="!submitting" :dismissableMask="false"
           :header="dialog?.type==='close'?t('关闭终端','Close terminal'):dialog?.type==='conflict'?(dialog.version?t('目标目录已有同名文件','File already exists'):t('原文件已移除','Original file removed')):t('新建文件夹','New folder')"
-          :style="{width:'min(30rem, 93vw)'}" @update:visible="visible=>{if(!visible)closeDialog();}">
+          :style="{width:'min(30rem, 93vw)'}" @show="focusFileDialog" @update:visible="visible=>{if(!visible)closeDialog();}">
     <template v-if="dialog?.type==='close'">
       <p>{{ t(`关闭 ${dialog.server} 会中断正在进行的文件传输。`,`Closing ${dialog.server} will interrupt the transfer.`) }}</p>
     </template>
@@ -480,7 +508,7 @@ onBeforeUnmount(()=>{
       </p>
       <form id="file-name-form" class="file-dialog-field" @submit.prevent="dialog.type==='mkdir'?saveFolder():prepareUpload(dialog.file,dialog.destination,field)">
         <label for="file-new-name">{{ dialog.type==='mkdir'?t('文件夹名称','Folder name'):t('另存的文件名','Save as') }}</label>
-        <InputText v-model="field" id="file-new-name" :disabled="submitting" autocomplete="off"/>
+        <InputText ref="dialogField" v-model="field" id="file-new-name" :disabled="submitting" autocomplete="off"/>
       </form>
     </template>
     <p v-if="dialogError" class="file-error" role="alert">{{ dialogError }}</p>
